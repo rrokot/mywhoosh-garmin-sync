@@ -1,4 +1,4 @@
-# MyWhoosh → Garmin
+# MyWhoosh to Garmin Connect sync
 
 Chrome extension that uploads new MyWhoosh workouts to Garmin Connect.
 
