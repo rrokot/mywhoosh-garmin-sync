@@ -76,16 +76,16 @@
   }
 
   function uniqueActivities(activities) {
-    const map = new Map();
+    const activitiesByKey = new Map();
 
     for (const activity of activities || []) {
       const key = activityKey(activity);
-      if (!map.has(key)) {
-        map.set(key, activity);
+      if (!activitiesByKey.has(key)) {
+        activitiesByKey.set(key, activity);
       }
     }
 
-    return Array.from(map.values());
+    return Array.from(activitiesByKey.values());
   }
 
   function encryptMyWhooshPayload(payload) {
@@ -159,14 +159,11 @@
     return normalized;
   }
 
-  // Activities come back newest-first, so a page whose entries are all processed
-  // means every older page is processed too - as long as no earlier activity is
-  // still pending (previously seen but never uploaded).
   async function fetchAllMyWhooshActivities(token, options = {}) {
     const isProcessed = typeof options.isProcessed === "function" ? options.isProcessed : null;
     const allowEarlyStop = Boolean(isProcessed) && options.allowEarlyStop !== false;
-    const awaitedKeys = new Set(options.pendingKeys || []);
-    const all = [];
+    const pendingKeysNotYetSeen = new Set(options.pendingKeys || []);
+    const fetchedActivities = [];
     let page = 1;
     let totalPages = 1;
     let pagesRead = 0;
@@ -174,16 +171,16 @@
 
     while (page <= totalPages && page <= MYWHOOSH_MAX_PAGES) {
       const normalized = await fetchMyWhooshActivitiesPage(token, page);
-      all.push(...normalized.results);
+      fetchedActivities.push(...normalized.results);
       pagesRead += 1;
       totalPages = Math.max(totalPages, normalized.totalPages || 1);
 
-      let pageFullyProcessed = normalized.results.length > 0;
+      let pageContainsOnlyProcessedActivities = normalized.results.length > 0;
       for (const activity of normalized.results) {
         const key = activityKey(activity);
-        awaitedKeys.delete(key);
+        pendingKeysNotYetSeen.delete(key);
         if (isProcessed && !isProcessed(key)) {
-          pageFullyProcessed = false;
+          pageContainsOnlyProcessedActivities = false;
         }
       }
 
@@ -192,17 +189,17 @@
         break;
       }
 
-      if (allowEarlyStop && pageFullyProcessed && awaitedKeys.size === 0) {
+      if (allowEarlyStop && pageContainsOnlyProcessedActivities && pendingKeysNotYetSeen.size === 0) {
         stoppedEarly = true;
         break;
       }
     }
 
     const completeScan = !stoppedEarly && pagesRead >= Math.min(totalPages, MYWHOOSH_MAX_PAGES);
-    const unique = uniqueActivities(all);
+    const deduplicatedActivities = uniqueActivities(fetchedActivities);
     await appendLog("info", "MyWhoosh activities fetch complete", {
-      rawCount: all.length,
-      uniqueCount: unique.length,
+      rawCount: fetchedActivities.length,
+      uniqueCount: deduplicatedActivities.length,
       pagesRead,
       totalPages,
       stoppedEarly,
@@ -210,7 +207,7 @@
     });
 
     return {
-      activities: unique,
+      activities: deduplicatedActivities,
       pagesRead,
       totalPages,
       stoppedEarly,

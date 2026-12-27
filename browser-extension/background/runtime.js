@@ -41,7 +41,7 @@
   };
   let logFlushTimer = null;
   let logFlushQueue = Promise.resolve();
-  let logLoadPromise = null;
+  let sharedLogInitialization = null;
 
   function errorText(error) {
     return error instanceof Error ? error.message : String(error);
@@ -89,18 +89,15 @@
     return dataText ? `${prefix} | ${dataText}` : prefix;
   }
 
-  // appendLog runs concurrently from several call sites, so the initial read is
-  // shared: two parallel loads would each overwrite logState.lines and drop the
-  // entries the other had already pushed.
-  function ensureLogStateLoaded() {
+  function initializeLogStateOnce() {
     if (logState.loaded) {
       return Promise.resolve();
     }
-    if (logLoadPromise) {
-      return logLoadPromise;
+    if (sharedLogInitialization) {
+      return sharedLogInitialization;
     }
 
-    logLoadPromise = (async () => {
+    sharedLogInitialization = (async () => {
       let lines = [];
       try {
         const existingData = await chrome.storage.local.get(LOG_LINES_STORAGE);
@@ -116,7 +113,7 @@
       }
     })();
 
-    return logLoadPromise;
+    return sharedLogInitialization;
   }
 
   function trimLogState() {
@@ -146,7 +143,6 @@
             lastLogAt: logState.lastEntryAt
           });
         } catch (_) {
-          // Ignore storage errors for logs.
         }
       });
 
@@ -172,9 +168,8 @@
     };
 
     try {
-      await ensureLogStateLoaded();
+      await initializeLogStateOnce();
     } catch (_) {
-      // Keep logging in memory even if the previous buffer could not be read.
     }
 
     logState.lines.push(buildFlatLogLine(entry));
@@ -216,16 +211,14 @@
         {
           type: "basic",
           iconUrl: NOTIFY_ICON,
-          title: "MyWhoosh -> Garmin",
+          title: "Garmin upload",
           message
         },
         () => {
-          // Avoid unhandled errors from notifications API on some Chrome setups.
           void chrome.runtime.lastError;
         }
       );
     } catch (_) {
-      // Notification errors are non-fatal for sync flow.
     }
   }
 
@@ -250,7 +243,6 @@
         return path;
       }
     } catch (_) {
-      // Ignore and use fallback.
     }
 
     const noQuery = String(url || "").split("?")[0].trim().toLowerCase();
@@ -296,7 +288,6 @@
         return decodeURIComponent(name);
       }
     } catch (_) {
-      // Ignore and use fallback.
     }
 
     return `mywhoosh_activity_${Date.now()}_${index}.fit`;
@@ -377,7 +368,7 @@
       logFlushTimer = null;
     }
     logState.loaded = false;
-    logLoadPromise = null;
+    sharedLogInitialization = null;
     logState.lines = [];
     logState.lastEntryAt = "";
     logState.dirty = false;

@@ -25,6 +25,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .shell { padding: 16px 16px 5px; }
 .sync-button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 10px 14px; border: 0; border-radius: 6px; color: var(--ink); background: var(--brand); font-size: 13px; line-height: 1.6; font-weight: 700; transition: background-color 120ms ease; }
+.sync-button + .sync-button { margin-top: 8px; }
+.sync-button span { flex: 1; text-align: left; }
+.sync-button span:last-child { text-align: right; }
 .sync-button svg { width: 32px; height: 16px; }
 .sync-button:hover:not(:disabled) { background: #edaa00; }
 .sync-button:active:not(:disabled) { background: #df9d00; }

@@ -55,6 +55,12 @@ test("login requires one contextual instruction and hides absent counters", () =
   assert.doesNotMatch(JSON.stringify(v), /undefined|NaN/);
 });
 
+test("Blocks login asks to sign in to Blocks", () => {
+  const v = loadPopup().view({syncInProgress: true, syncProgress: {phase: "waiting_blocks_login"}});
+  assert.equal(v.progressCopy, "Sign in to Blocks in the opened tab.");
+  assert.equal(v.actionsEnabled, false);
+});
+
 test("Garmin login pauses the progress bar", () => {
   const v = loadPopup().view({syncInProgress: true, syncProgress: {phase: "waiting_garmin_login", current: 2, total: 5, uploaded: 2}});
   assert.equal(v.showProgress, false);

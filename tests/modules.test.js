@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { loadMwg, createChromeStub, EXTENSION_DIR } = require("./harness");
 
-const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/service-worker.js"];
+const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/blocks.js", "background/service-worker.js"];
 
 // Every module pulls its dependencies out of the shared MWG namespace, where a
 // typo silently yields undefined instead of failing at load time.
@@ -25,7 +25,7 @@ function destructuredNames(source) {
 test("every name imported from MWG is actually exported", () => {
   const { MWG } = loadMwg();
   // runtime.js is the only module loaded before the others in the harness;
-  // garmin.js and mywhoosh.js add their own exports on top.
+  // garmin.js, mywhoosh.js and blocks.js add their own exports on top.
   const exported = new Set(Object.keys(MWG));
   const missing = [];
 
@@ -96,6 +96,10 @@ test("the manifest matches the hosts the code talks to", () => {
     MWG.MYWHOOSH_ACTIVITIES_URL,
     MWG.MYWHOOSH_DOWNLOAD_URL,
     MWG.MYWHOOSH_APP_ENTRY_URL,
+    MWG.BLOCKS_APP_ENTRY_URL,
+    MWG.BLOCKS_IDENTITY_URL,
+    MWG.BLOCKS_ACTIVITIES_URL,
+    MWG.BLOCKS_FIT_URL,
     MWG.GARMIN_CONNECTAPI_UPLOAD_URL,
     MWG.GARMIN_SSO_SIGNIN_URL,
     MWG.GARMIN_OAUTH_CONSUMER_URL

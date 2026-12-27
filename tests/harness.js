@@ -11,7 +11,8 @@ const MODULE_FILES = [
   "vendor/crypto-js.min.js",
   "background/runtime.js",
   "background/garmin.js",
-  "background/mywhoosh.js"
+  "background/mywhoosh.js",
+  "background/blocks.js"
 ];
 
 function createStorageAreaStub(initial = {}) {

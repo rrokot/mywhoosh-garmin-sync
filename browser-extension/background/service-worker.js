@@ -1,12 +1,16 @@
 (() => {
   const MWG = globalThis.MWG;
-  const MYWHOOSH_AUTH_WAIT_TIMEOUT_MS = 180000;
-  const MYWHOOSH_AUTH_POLL_INTERVAL_MS = 2500;
+  const SIGN_IN_WAIT_TIMEOUT_MS = 180000;
+  const SIGN_IN_POLL_INTERVAL_MS = 2500;
   const NO_ACTIVITIES_PROGRESS_INTERVAL_MS = 12000;
   const PROGRESS_NOTIFY_EVERY_N_ITEMS = 3;
   const {
+    BLOCKS_APP_ENTRY_URL,
+    blocksActivityKey,
+    buildBlocksFitUrl,
     clearStoredMyWhooshAuth,
     chromeTabsCreate,
+    chromeTabsGet,
     chromeTabsQuery,
     chromeTabsRemove,
     chromeTabsUpdate,
@@ -21,11 +25,14 @@
     extractFileId,
     fetchAllMyWhooshActivities,
     fetchMyWhooshDownloadUrl,
+    fetchNewBlocksRides,
     flushLogs,
     getPendingActivityKeys,
     getProcessedKeysMap,
     getStoredMyWhooshAuth,
+    isBlocksSignedIn,
     isMyWhooshUrl,
+    nameUploadedActivity,
     notify,
     resetGarminCaches,
     resetRuntimeCaches,
@@ -112,18 +119,18 @@
     return null;
   }
 
-  async function openMyWhooshAuthTab(active = true) {
+  async function openSignInTab(url, service) {
     const [activeTab] = await chromeTabsQuery({
       active: true,
       lastFocusedWindow: true
     });
     const authTab = await chromeTabsCreate({
-      url: MYWHOOSH_APP_ENTRY_URL,
-      active
+      url,
+      active: true
     });
 
     if (!authTab?.id) {
-      throw new Error("Could not open MyWhoosh sign-in tab");
+      throw new Error(`Could not open ${service} sign-in tab`);
     }
 
     await waitForTabComplete(authTab.id, 90000);
@@ -134,7 +141,7 @@
     };
   }
 
-  async function cleanupMyWhooshAuthTab(authTab) {
+  async function closeSignInTab(authTab) {
     if (!authTab || authTab.cleanupDone) {
       return;
     }
@@ -144,7 +151,6 @@
       try {
         await chromeTabsRemove(authTab.tabId);
       } catch (_) {
-        // Ignore already-closed tab errors.
       }
     }
 
@@ -152,7 +158,6 @@
       try {
         await chromeTabsUpdate(authTab.previousTabId, { active: true });
       } catch (_) {
-        // Ignore focus restore errors for tabs that no longer exist.
       }
     }
   }
@@ -170,14 +175,14 @@
 
     let authTab = null;
     try {
-      authTab = await openMyWhooshAuthTab(true);
+      authTab = await openSignInTab(MYWHOOSH_APP_ENTRY_URL, "MyWhoosh");
     } catch (error) {
       throw new Error(`Could not open MyWhoosh sign-in tab: ${errorText(error)}`);
     }
 
     const startedAt = Date.now();
-    while (Date.now() - startedAt < MYWHOOSH_AUTH_WAIT_TIMEOUT_MS) {
-      await wait(MYWHOOSH_AUTH_POLL_INTERVAL_MS);
+    while (Date.now() - startedAt < SIGN_IN_WAIT_TIMEOUT_MS) {
+      await wait(SIGN_IN_POLL_INTERVAL_MS);
 
       let refreshedAuth = null;
       try {
@@ -190,7 +195,7 @@
       }
 
       if (hasMyWhooshToken(refreshedAuth)) {
-        await cleanupMyWhooshAuthTab(authTab);
+        await closeSignInTab(authTab);
         await setRunningStatus("MyWhoosh login detected. Continuing sync...", {
           syncProgress: {
             phase: "resuming_after_mywhoosh_login"
@@ -205,6 +210,48 @@
     }
 
     throw new Error("MyWhoosh login not completed in time. Sign in on MyWhoosh tab and retry.");
+  }
+
+  async function ensureBlocksSignedIn() {
+    if (await isBlocksSignedIn()) {
+      return;
+    }
+
+    await appendLog("warn", "Blocks login required, opening sign-in tab");
+    notify("Blocks login required. Complete sign-in in opened tab.");
+    await setRunningStatus("Waiting for Blocks login...", {
+      syncProgress: {
+        phase: "waiting_blocks_login"
+      }
+    });
+
+    const signInTab = await openSignInTab(BLOCKS_APP_ENTRY_URL, "Blocks");
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < SIGN_IN_WAIT_TIMEOUT_MS) {
+      await wait(SIGN_IN_POLL_INTERVAL_MS);
+
+      if (await isBlocksSignedIn()) {
+        await closeSignInTab(signInTab);
+        await setRunningStatus("Blocks login detected. Continuing sync...", {
+          syncProgress: {
+            phase: "resuming_after_blocks_login"
+          }
+        });
+        await appendLog("info", "Blocks login confirmed", {
+          waitedMs: Date.now() - startedAt
+        });
+        notify("Blocks login detected. Continuing sync...");
+        return;
+      }
+
+      try {
+        await chromeTabsGet(signInTab.tabId);
+      } catch (_) {
+        throw new Error("Blocks sign-in tab was closed before login. Retry and sign in.");
+      }
+    }
+
+    throw new Error("Blocks login not completed in time. Sign in on Blocks tab and retry.");
   }
 
   async function setRunningStatus(message, extra = {}) {
@@ -248,9 +295,7 @@
     });
   }
 
-  // `summary.items` holds one entry per activity; logs only need the shape of
-  // the run plus the first failure.
-  function compactSummaryForLog(summary) {
+  function summarizeRunWithFirstFailure(summary) {
     const firstFailed = summary.items.find((item) => item.status === "failed");
 
     return {
@@ -262,6 +307,7 @@
       uploaded: summary.uploaded,
       duplicate: summary.duplicate,
       failed: summary.failed,
+      unnamed: summary.unnamed || 0,
       scannedPages: summary.scannedPages,
       stoppedEarly: summary.stoppedEarly,
       firstFailure: firstFailed ? `${firstFailed.fileId || firstFailed.key}: ${firstFailed.detail}` : ""
@@ -271,9 +317,10 @@
   function buildSummaryMessage(summary, migrationSuffix) {
     const firstFailed = summary.items.find((item) => item.status === "failed");
     const failSuffix = firstFailed?.detail ? ` | first fail: ${firstFailed.detail}` : "";
+    const unnamedSuffix = summary.unnamed ? ` | not named in Garmin: ${summary.unnamed}` : "";
     const noNewSuffix = Number(summary.totalNew || 0) <= 0 ? " | no new activities" : "";
 
-    return `Uploaded: ${summary.uploaded}, Duplicate: ${summary.duplicate}, Failed: ${summary.failed}${migrationSuffix}${noNewSuffix}${failSuffix}`;
+    return `Uploaded: ${summary.uploaded}, Duplicate: ${summary.duplicate}, Failed: ${summary.failed}${migrationSuffix}${noNewSuffix}${unnamedSuffix}${failSuffix}`;
   }
 
   function createProgressReporter() {
@@ -330,16 +377,155 @@
     };
   }
 
-  async function handleUploadNewMyWhooshActivities(token, onProgress = null) {
+  async function carryNameToGarmin(name, importResult, summary, key) {
+    const trimmedName = String(name || "").trim();
+    if (!trimmedName) {
+      return;
+    }
+
+    try {
+      const garminActivityId = await nameUploadedActivity(importResult, trimmedName);
+      await appendLog("info", "Garmin activity named", { key, garminActivityId, name: trimmedName });
+    } catch (error) {
+      summary.unnamed = (summary.unnamed || 0) + 1;
+      await appendLog("warn", "Garmin activity uploaded but not named", {
+        key,
+        name: trimmedName,
+        error: errorText(error)
+      });
+    }
+  }
+
+  async function uploadActivities({
+    activities,
+    keyOf,
+    fileIdOf,
+    nameOf,
+    processed,
+    summary,
+    onProgress,
+    uploadActivity
+  }) {
+    await onProgress({
+      phase: "uploading",
+      current: 0,
+      total: activities.length,
+      summary
+    });
+
+    for (let i = 0; i < activities.length; i += 1) {
+      const activity = activities[i];
+      const key = keyOf(activity);
+      const fileId = fileIdOf(activity);
+
+      try {
+        const result = await uploadActivity(fileId, i + 1, activity);
+
+        if (result.status === "uploaded") {
+          summary.uploaded += 1;
+        } else if (result.status === "duplicate") {
+          summary.duplicate += 1;
+        }
+
+        processed[key] = true;
+        await setProcessedKeysMap(processed);
+
+        const item = {
+          fileId,
+          key,
+          status: result.status,
+          detail: result.detail,
+          filename: result.filename
+        };
+        summary.items.push(item);
+        await appendLog("info", "Activity processed", item);
+
+        if (result.status === "uploaded") {
+          await carryNameToGarmin(nameOf(activity), result.importResult, summary, key);
+        }
+      } catch (error) {
+        summary.failed += 1;
+        summary.items.push({
+          fileId,
+          key,
+          status: "failed",
+          detail: errorText(error)
+        });
+        await appendLog("error", "Activity failed", {
+          fileId,
+          key,
+          error: errorText(error)
+        });
+      }
+
+      await onProgress({
+        phase: "uploading",
+        current: i + 1,
+        total: activities.length,
+        summary
+      });
+    }
+  }
+
+  async function saveFinishedRun(service, summary, onProgress) {
+    await chrome.storage.local.set({
+      lastUploadSummary: summary,
+      lastUploadAt: nowIso()
+    });
+    await appendLog("info", `${service} sync finished`, summarizeRunWithFirstFailure(summary));
+    await onProgress({
+      phase: "finished",
+      current: summary.totalNew,
+      total: summary.totalNew,
+      summary
+    });
+  }
+
+  async function handleUploadNewBlocksRides(onProgress) {
+    await appendLog("info", "Blocks sync started");
+    const processed = await getProcessedKeysMap();
+    const { rides, alreadyProcessed } = await fetchNewBlocksRides({
+      isProcessed: (key) => Boolean(processed[key])
+    });
+    const summary = {
+      mode: "blocks_api",
+      scope: "new",
+      totalFound: alreadyProcessed + rides.length,
+      totalNew: rides.length,
+      alreadyProcessed,
+      uploaded: 0,
+      duplicate: 0,
+      failed: 0,
+      items: []
+    };
+
+    await uploadActivities({
+      activities: rides,
+      keyOf: blocksActivityKey,
+      fileIdOf: (ride) => ride.id,
+      nameOf: (ride) => ride.name,
+      processed,
+      summary,
+      onProgress,
+      uploadActivity: (rideId, index, ride) =>
+        uploadOne(buildBlocksFitUrl(ride), index, {
+          credentials: "include",
+          filename: `blocks_${rideId}.fit`
+        })
+    });
+
+    await saveFinishedRun("Blocks", summary, onProgress);
+    return summary;
+  }
+
+  async function handleUploadNewMyWhooshActivities(token, onProgress) {
     await appendLog("info", "MyWhoosh sync started");
     const processed = await getProcessedKeysMap();
-    const pending = await getPendingActivityKeys();
+    const pendingRetryState = await getPendingActivityKeys();
     const scan = await fetchAllMyWhooshActivities(token, {
       isProcessed: (key) => Boolean(processed[key]),
-      pendingKeys: pending.keys,
-      // Until the pending set has been built once, a partial scan could hide an
-      // old activity that was seen but never uploaded.
-      allowEarlyStop: pending.ready
+      pendingKeys: pendingRetryState.keys,
+      allowEarlyStop: pendingRetryState.ready
     });
     const activities = scan.activities;
     const selectedActivities = activities.filter((activity) => !processed[activityKey(activity)]);
@@ -367,108 +553,37 @@
       });
     }
 
-    if (typeof onProgress === "function") {
-      await onProgress({
-        phase: "uploading",
-        current: 0,
-        total: selectedActivities.length,
-        summary
-      });
-    }
-
-    for (let i = 0; i < selectedActivities.length; i += 1) {
-      const activity = selectedActivities[i];
-      const key = activityKey(activity);
-      const fileId = extractFileId(activity);
-
-      try {
+    await uploadActivities({
+      activities: selectedActivities,
+      keyOf: activityKey,
+      fileIdOf: extractFileId,
+      nameOf: (activity) => activity?.title,
+      processed,
+      summary,
+      onProgress,
+      uploadActivity: async (fileId, index) => {
         if (!fileId) {
           throw new Error("Missing activity fileId");
         }
 
-        const downloadUrl = await fetchMyWhooshDownloadUrl(token, fileId);
-        const result = await uploadOne(downloadUrl, i + 1);
-
-        if (result.status === "uploaded") {
-          summary.uploaded += 1;
-        } else if (result.status === "duplicate") {
-          summary.duplicate += 1;
-        }
-
-        processed[key] = true;
-        // Persisted per activity: a worker restart mid-run must not drop the
-        // marks for everything already uploaded.
-        await setProcessedKeysMap(processed);
-
-        summary.items.push({
-          fileId,
-          key,
-          status: result.status,
-          detail: result.detail,
-          filename: result.filename
-        });
-        await appendLog("info", "Activity processed", {
-          fileId,
-          key,
-          status: result.status,
-          detail: result.detail,
-          filename: result.filename
-        });
-      } catch (error) {
-        summary.failed += 1;
-        summary.items.push({
-          fileId,
-          key,
-          status: "failed",
-          detail: errorText(error)
-        });
-        await appendLog("error", "Activity failed", {
-          fileId,
-          key,
-          error: errorText(error)
-        });
+        return await uploadOne(await fetchMyWhooshDownloadUrl(token, fileId), index);
       }
-
-      if (typeof onProgress === "function") {
-        await onProgress({
-          phase: "uploading",
-          current: i + 1,
-          total: selectedActivities.length,
-          summary
-        });
-      }
-    }
-
-    await savePendingActivityKeys(activities, processed, pending, scan);
-
-    await chrome.storage.local.set({
-      lastUploadSummary: summary,
-      lastUploadAt: nowIso()
     });
-    await appendLog("info", "MyWhoosh sync finished", compactSummaryForLog(summary));
-    if (typeof onProgress === "function") {
-      await onProgress({
-        phase: "finished",
-        current: selectedActivities.length,
-        total: selectedActivities.length,
-        summary
-      });
-    }
 
+    await reconcilePendingKeysAfterScan(activities, processed, pendingRetryState, scan);
+
+    await saveFinishedRun("MyWhoosh", summary, onProgress);
     return summary;
   }
 
-  // Keys that were listed but never uploaded. They keep the next scan going
-  // deep enough to retry them; a complete scan also prunes keys that MyWhoosh
-  // no longer returns (deleted activities).
-  async function savePendingActivityKeys(activities, processed, previousPending, scan) {
-    const nextPending = new Set();
+  async function reconcilePendingKeysAfterScan(activities, processed, previousPending, scan) {
+    const keysToRetry = new Set();
 
     if (!scan.completeScan) {
-      const seen = new Set(activities.map((activity) => activityKey(activity)));
+      const scannedKeys = new Set(activities.map((activity) => activityKey(activity)));
       for (const key of previousPending.keys) {
-        if (!seen.has(key)) {
-          nextPending.add(key);
+        if (!scannedKeys.has(key)) {
+          keysToRetry.add(key);
         }
       }
     }
@@ -476,29 +591,14 @@
     for (const activity of activities) {
       const key = activityKey(activity);
       if (!processed[key]) {
-        nextPending.add(key);
+        keysToRetry.add(key);
       }
     }
 
-    await setPendingActivityKeys(Array.from(nextPending));
+    await setPendingActivityKeys(Array.from(keysToRetry));
   }
 
-  async function runOneClickSync(tab) {
-    await appendLog("info", "Sync run started", {
-      tabUrl: tab?.url || "",
-      mode: "new"
-    });
-    await setUserStatus("started", "Started (new)", {
-      syncInProgress: true,
-      syncProgress: null
-    });
-
-    const migration = await ensureStrictStateMigration();
-    let migrationSuffix = "";
-    if (migration.migrated && migration.clearedKeys > 0) {
-      migrationSuffix = ` | strict-state reset: ${migration.clearedKeys}`;
-    }
-
+  async function syncMyWhoosh(tab) {
     notify("Sync started: checking MyWhoosh auth...");
     await setRunningStatus("Checking MyWhoosh auth (new)");
 
@@ -509,9 +609,8 @@
 
     notify("Sync started: loading MyWhoosh activities...");
     const onProgress = createProgressReporter();
-    let summary;
     try {
-      summary = await handleUploadNewMyWhooshActivities(myWhooshAuth.webToken, onProgress);
+      return await handleUploadNewMyWhooshActivities(myWhooshAuth.webToken, onProgress);
     } catch (error) {
       if (!isMyWhooshAuthError(error)) {
         throw error;
@@ -540,9 +639,37 @@
       await appendLog("info", "Retrying sync with refreshed MyWhoosh auth", {
         previousSource: myWhooshAuth.source || ""
       });
-      summary = await handleUploadNewMyWhooshActivities(refreshedAuth.webToken, onProgress);
+      return await handleUploadNewMyWhooshActivities(refreshedAuth.webToken, onProgress);
+    }
+  }
+
+  async function syncBlocks() {
+    notify("Sync started: checking Blocks login...");
+    await setRunningStatus("Checking Blocks login (new)");
+    await ensureBlocksSignedIn();
+
+    notify("Sync started: loading Blocks rides...");
+    return await handleUploadNewBlocksRides(createProgressReporter());
+  }
+
+  async function runOneClickSync(tab, source) {
+    await appendLog("info", "Sync run started", {
+      source,
+      tabUrl: tab?.url || "",
+      mode: "new"
+    });
+    await setUserStatus("started", "Started (new)", {
+      syncInProgress: true,
+      syncProgress: null
+    });
+
+    const migration = await ensureStrictStateMigration();
+    let migrationSuffix = "";
+    if (migration.migrated && migration.clearedKeys > 0) {
+      migrationSuffix = ` | strict-state reset: ${migration.clearedKeys}`;
     }
 
+    const summary = source === "blocks" ? await syncBlocks() : await syncMyWhoosh(tab);
     const message = buildSummaryMessage(summary, migrationSuffix);
     notify(message);
     await setTerminalStatus("finished", message);
@@ -572,12 +699,12 @@
     await chrome.storage.local.clear();
   }
 
-  function beginSyncRun(tab) {
+  function beginSyncRun(tab, source) {
     if (activeSyncRun) {
       return false;
     }
 
-    activeSyncRun = runOneClickSync(tab)
+    activeSyncRun = runOneClickSync(tab, source)
       .catch((error) => reportSyncFailure(tab, error))
       .finally(() => {
         activeSyncRun = null;
@@ -619,13 +746,14 @@
         return false;
       }
 
+      const source = message.source === "blocks" ? "blocks" : "mywhoosh";
       const rawTabId = message.tabId;
       const tabId =
         rawTabId === null || rawTabId === undefined || rawTabId === ""
           ? null
           : Number(rawTabId);
       if (tabId === null) {
-        if (!beginSyncRun(null)) {
+        if (!beginSyncRun(null, source)) {
           sendResponse({ ok: false, error: "Sync is already running." });
           return false;
         }
@@ -647,7 +775,7 @@
           return;
         }
 
-        if (!beginSyncRun(tab)) {
+        if (!beginSyncRun(tab, source)) {
           sendResponse({ ok: false, error: "Sync is already running." });
           return;
         }

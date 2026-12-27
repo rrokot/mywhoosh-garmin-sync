@@ -12,6 +12,7 @@ const STORAGE_KEYS = [
 
 const DOM = {
   actionStatus: document.getElementById("action-status"),
+  btnBlocks: document.getElementById("btn-blocks"),
   btnClearCache: document.getElementById("btn-clear-cache"),
   btnCopyLogs: document.getElementById("btn-copy-logs"),
   btnNew: document.getElementById("btn-new"),
@@ -25,6 +26,11 @@ const CLEAR_CACHE_CONFIRM_TIMEOUT_MS = 30000;
 const clearCacheConfirm = {
   armed: false,
   timer: null
+};
+const SIGN_IN_SERVICES = {
+  waiting_blocks_login: "Blocks",
+  waiting_garmin_login: "Garmin",
+  waiting_mywhoosh_login: "MyWhoosh"
 };
 const RUN_START_MARKER = "[info] Sync run started";
 const STALE_RUNNING_MS = 5 * 60 * 1000;
@@ -45,7 +51,6 @@ async function copyText(text) {
       await navigator.clipboard.writeText(payload);
       return;
     } catch (_) {
-      // Fallback below.
     }
   }
 
@@ -123,9 +128,8 @@ function buildViewModel(data = {}) {
   let showProgress = false;
 
   if (running) {
-    if (phase === "waiting_garmin_login" || phase === "waiting_mywhoosh_login") {
-      const service = phase === "waiting_garmin_login" ? "Garmin" : "MyWhoosh";
-      progressCopy = `Sign in to ${service} in the opened tab.`;
+    if (SIGN_IN_SERVICES[phase]) {
+      progressCopy = `Sign in to ${SIGN_IN_SERVICES[phase]} in the opened tab.`;
     } else if (phase.includes("login")) {
       progressCopy = "Continuing…";
     } else {
@@ -167,18 +171,21 @@ async function refreshView() {
   DOM.progressBar.hidden = !view.showProgress;
   DOM.progressBar.max = view.progressMax;
   DOM.progressBar.value = view.progressValue;
-  DOM.btnNew.disabled = !view.actionsEnabled;
-  DOM.btnNew.ariaBusy = String(!view.actionsEnabled);
+  for (const button of [DOM.btnNew, DOM.btnBlocks]) {
+    button.disabled = !view.actionsEnabled;
+    button.ariaBusy = String(!view.actionsEnabled);
+  }
   DOM.btnClearCache.disabled = !view.cacheClearEnabled;
   if (clearCacheConfirm.armed && !view.cacheClearEnabled) disarmClearCache();
 }
 
-async function start() {
+async function start(source) {
   const tab = await getActiveTab();
   setActionStatus("", "muted");
 
   const response = await chrome.runtime.sendMessage({
     type: "START_SYNC",
+    source,
     tabId: tab?.id ?? null
   });
 
@@ -230,9 +237,7 @@ function armClearCache() {
   }, CLEAR_CACHE_CONFIRM_TIMEOUT_MS);
 }
 
-// A window.confirm() modal is unreliable inside an MV3 popup: it can dismiss
-// the popup and kill the pending handler, so the confirmation is inline.
-async function clearCache() {
+async function confirmOrClearCache() {
   if (!clearCacheConfirm.armed) {
     armClearCache();
     return;
@@ -263,18 +268,20 @@ function handleStorageChange(changes, areaName) {
 }
 
 DOM.btnCopyLogs?.addEventListener("click", disarmClearCache);
-DOM.btnNew?.addEventListener("click", disarmClearCache);
 
-DOM.btnNew?.addEventListener("click", () => {
-  start().catch((error) => setActionStatus(String(error?.message || error), "error"));
-});
+for (const [button, source] of [[DOM.btnNew, "mywhoosh"], [DOM.btnBlocks, "blocks"]]) {
+  button?.addEventListener("click", () => {
+    disarmClearCache();
+    start(source).catch((error) => setActionStatus(String(error?.message || error), "error"));
+  });
+}
 
 DOM.btnCopyLogs?.addEventListener("click", () => {
   copyLogs().catch((error) => setActionStatus(String(error?.message || error), "error"));
 });
 
 DOM.btnClearCache?.addEventListener("click", () => {
-  clearCache().catch((error) => setActionStatus(String(error?.message || error), "error"));
+  confirmOrClearCache().catch((error) => setActionStatus(String(error?.message || error), "error"));
 });
 
 chrome.storage.onChanged.addListener(handleStorageChange);
