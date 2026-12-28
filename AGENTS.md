@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Chrome extension only. Code: `browser-extension/`. Tests: `tests/`.
+Chrome extension that uploads MyWhoosh and Blocks (blocks.zone) rides to Garmin Connect. Code: `browser-extension/`. Tests: `tests/`.
 
 ## Rules
 
