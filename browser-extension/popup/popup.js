@@ -33,37 +33,12 @@ const SIGN_IN_SERVICES = {
   waiting_mywhoosh_login: "MyWhoosh"
 };
 const RUN_START_MARKER = "[info] Sync run started";
+const LOG_LINES_WITHOUT_RUN_START = 80;
 const STALE_RUNNING_MS = 5 * 60 * 1000;
 
 async function getActiveTab() {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   return tabs?.[0] || null;
-}
-
-async function copyText(text) {
-  const payload = String(text || "");
-  if (!payload) {
-    return;
-  }
-
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(payload);
-      return;
-    } catch (_) {
-    }
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = payload;
-  textarea.style.position = "fixed";
-  textarea.style.left = "-9999px";
-  textarea.style.top = "0";
-  document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  document.execCommand("copy");
-  textarea.remove();
 }
 
 function setActionStatus(text, tone = "muted") {
@@ -96,18 +71,8 @@ function activityCount(value) {
 }
 
 function selectLastRunLines(lines) {
-  if (!Array.isArray(lines) || lines.length === 0) {
-    return [];
-  }
-
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = String(lines[index] || "");
-    if (line.includes(RUN_START_MARKER)) {
-      return lines.slice(index);
-    }
-  }
-
-  return lines.slice(-80);
+  const lastRunStart = lines.findLastIndex((line) => String(line).includes(RUN_START_MARKER));
+  return lines.slice(lastRunStart === -1 ? -LOG_LINES_WITHOUT_RUN_START : lastRunStart);
 }
 
 function buildViewModel(data = {}) {
@@ -209,7 +174,7 @@ async function copyLogs() {
   }
 
   const lastRunLines = selectLastRunLines(lines);
-  await copyText(lastRunLines.join("\n"));
+  await navigator.clipboard.writeText(lastRunLines.join("\n"));
   setActionStatus(`Copied ${lastRunLines.length} log lines from last run.`, "success");
 }
 
@@ -259,9 +224,7 @@ function handleStorageChange(changes, areaName) {
     return;
   }
 
-  const hasRelevantChange = STORAGE_KEYS.some((key) =>
-    Object.prototype.hasOwnProperty.call(changes, key)
-  );
+  const hasRelevantChange = STORAGE_KEYS.some((key) => Object.hasOwn(changes, key));
   if (hasRelevantChange) {
     refreshView().catch(() => {});
   }

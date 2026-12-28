@@ -1,4 +1,4 @@
-globalThis.MWG = globalThis.MWG || {};
+globalThis.MWG ??= {};
 
 importScripts(
   "vendor/crypto-js.min.js",

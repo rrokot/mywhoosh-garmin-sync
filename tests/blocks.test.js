@@ -150,8 +150,8 @@ async function runBlocksSync({
     return [{ result: { saved: true } }];
   };
   chrome.runtime.onMessage = { addListener: (fn) => { onMessage = fn; } };
-  chrome.tabs.create = (props, cb) => { openedTabs.push(props.url); cb({ id: 7 }); };
-  chrome.tabs.remove = (id, cb) => { closedTabs.push(id); cb(); };
+  chrome.tabs.create = async (props) => { openedTabs.push(props.url); return { id: 7 }; };
+  chrome.tabs.remove = async (id) => { closedTabs.push(id); };
   MWG.wait = async () => {};
   MWG.uploadOne = async (url, index, options) => {
     uploads.push({ url: new URL(url), options: withoutVmPrototypes(options) });

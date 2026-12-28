@@ -3,7 +3,7 @@ function collectMyWhooshAuth() {
 
   try {
     webToken = localStorage.getItem("webToken") || "";
-  } catch (_) {
+  } catch {
   }
 
   return {

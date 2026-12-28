@@ -12,11 +12,6 @@
     GARMIN_SSO_SIGNIN_URL,
     GARMIN_UPLOAD_STRATEGY,
     appendLog,
-    chromeTabsCreate,
-    chromeTabsGet,
-    chromeTabsQuery,
-    chromeTabsRemove,
-    chromeTabsUpdate,
     errorText,
     hasUploadFailures,
     inferFilename,
@@ -29,7 +24,7 @@
     waitForTabComplete
   } = MWG;
 
-  const garminState = MWG.garminState || (MWG.garminState = {
+  const garminState = (MWG.garminState ??= {
     garminApiAuthHeaderCache: null,
     garminApiAuthHeaderCapturedAt: 0,
     garminApiAuthHeaderLogAt: 0,
@@ -130,8 +125,7 @@
   }
 
   function generateOauthNonce(bytesCount = 16) {
-    const bytes = crypto.getRandomValues(new Uint8Array(bytesCount));
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return crypto.getRandomValues(new Uint8Array(bytesCount)).toHex();
   }
 
   function buildGarminOAuth1AuthorizationHeader(config) {
@@ -212,19 +206,15 @@
   function safeDecodeURIComponent(text) {
     try {
       return decodeURIComponent(String(text || ""));
-    } catch (_) {
+    } catch {
       return String(text || "");
     }
   }
 
   function extractGarminSsoTicket(responseUrl, bodyText) {
-    try {
-      const parsed = new URL(String(responseUrl || ""));
-      const fromUrl = parsed.searchParams.get("ticket");
-      if (fromUrl) {
-        return fromUrl;
-      }
-    } catch (_) {
+    const fromUrl = URL.parse(responseUrl)?.searchParams.get("ticket");
+    if (fromUrl) {
+      return fromUrl;
     }
 
     const body = String(bodyText || "");
@@ -323,7 +313,7 @@
         consumer: stored.consumer,
         fetchedAt: Number(stored.fetchedAt || 0)
       };
-    } catch (_) {
+    } catch {
       return null;
     }
   }
@@ -336,7 +326,7 @@
           fetchedAt: Date.now()
         }
       });
-    } catch (_) {
+    } catch {
     }
   }
 
@@ -355,7 +345,7 @@
     let parsed = null;
     try {
       parsed = bodyText ? JSON.parse(bodyText) : null;
-    } catch (_) {
+    } catch {
       parsed = null;
     }
     if (!isValidOauthConsumer(parsed)) {
@@ -476,7 +466,7 @@
     let token = null;
     try {
       token = bodyText ? JSON.parse(bodyText) : null;
-    } catch (_) {
+    } catch {
       token = null;
     }
     if (!token || typeof token.access_token !== "string") {
@@ -543,7 +533,7 @@
       const state = await chrome.storage.local.get("syncProgress");
       progress =
         state?.syncProgress && typeof state.syncProgress === "object" ? state.syncProgress : null;
-    } catch (_) {
+    } catch {
       progress = null;
     }
 
@@ -564,15 +554,15 @@
 
     if (authTab.tabId) {
       try {
-        await chromeTabsRemove(authTab.tabId);
-      } catch (_) {
+        await chrome.tabs.remove(authTab.tabId);
+      } catch {
       }
     }
 
     if (authTab.previousTabId) {
       try {
-        await chromeTabsUpdate(authTab.previousTabId, { active: true });
-      } catch (_) {
+        await chrome.tabs.update(authTab.previousTabId, { active: true });
+      } catch {
       }
     }
   }
@@ -636,8 +626,8 @@
 
     let tab = null;
     try {
-      tab = await chromeTabsGet(authTab.tabId);
-    } catch (_) {
+      tab = await chrome.tabs.get(authTab.tabId);
+    } catch {
       return null;
     }
 
@@ -666,11 +656,11 @@
 
   async function openGarminAuthTab(active = false) {
     const signInTargetUrl = `${GARMIN_SSO_SIGNIN_URL}?${buildGarminSsoSignInParams().toString()}`;
-    const [activeTab] = await chromeTabsQuery({
+    const [activeTab] = await chrome.tabs.query({
       active: true,
       lastFocusedWindow: true
     });
-    const authTab = await chromeTabsCreate({
+    const authTab = await chrome.tabs.create({
       url: signInTargetUrl,
       active
     });
@@ -830,15 +820,8 @@
   }
 
   function downloadUrlWithoutCredentials(url) {
-    try {
-      const parsed = new URL(String(url || ""));
-      return {
-        host: parsed.host,
-        path: parsed.pathname
-      };
-    } catch (_) {
-      return { host: "", path: "" };
-    }
+    const { host = "", pathname: path = "" } = URL.parse(url) ?? {};
+    return { host, path };
   }
 
   async function downloadFit(url, index, { credentials = "omit", filename: knownFilename = "" } = {}) {
@@ -913,7 +896,7 @@
       let bodyObj = null;
       try {
         bodyObj = bodyText ? JSON.parse(bodyText) : null;
-      } catch (_) {
+      } catch {
         bodyObj = null;
       }
 

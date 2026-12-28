@@ -44,13 +44,13 @@
   let sharedLogInitialization = null;
 
   function errorText(error) {
-    return error instanceof Error ? error.message : String(error);
+    return Error.isError(error) ? error.message : String(error);
   }
 
   function cloneLogData(data) {
     try {
       return JSON.parse(JSON.stringify(data));
-    } catch (_) {
+    } catch {
       return String(data);
     }
   }
@@ -66,7 +66,7 @@
     } else {
       try {
         text = JSON.stringify(data);
-      } catch (_) {
+      } catch {
         text = String(data);
       }
     }
@@ -102,7 +102,7 @@
       try {
         const existingData = await chrome.storage.local.get(LOG_LINES_STORAGE);
         lines = Array.isArray(existingData?.[LOG_LINES_STORAGE]) ? existingData[LOG_LINES_STORAGE] : [];
-      } catch (_) {
+      } catch {
         lines = [];
       }
 
@@ -139,10 +139,10 @@
         try {
           await chrome.storage.local.set({
             [LOG_LINES_STORAGE]: logState.lines,
-            lastLogLine: logState.lines[logState.lines.length - 1] || "",
+            lastLogLine: logState.lines.at(-1) ?? "",
             lastLogAt: logState.lastEntryAt
           });
-        } catch (_) {
+        } catch {
         }
       });
 
@@ -169,7 +169,7 @@
 
     try {
       await initializeLogStateOnce();
-    } catch (_) {
+    } catch {
     }
 
     logState.lines.push(buildFlatLogLine(entry));
@@ -205,34 +205,18 @@
   }
 
   function notify(message, notificationId = NOTIFY_STATUS_ID) {
-    try {
-      chrome.notifications.create(
-        notificationId,
-        {
-          type: "basic",
-          iconUrl: NOTIFY_ICON,
-          title: "Garmin upload",
-          message
-        },
-        () => {
-          void chrome.runtime.lastError;
-        }
-      );
-    } catch (_) {
-    }
+    chrome.notifications
+      .create(notificationId, {
+        type: "basic",
+        iconUrl: NOTIFY_ICON,
+        title: "Garmin upload",
+        message
+      })
+      .catch(() => {});
   }
 
   function isMyWhooshUrl(url) {
-    if (!url) {
-      return false;
-    }
-
-    try {
-      const parsed = new URL(url);
-      return parsed.hostname === "event.mywhoosh.com" || parsed.hostname.endsWith(".mywhoosh.com");
-    } catch (_) {
-      return false;
-    }
+    return Boolean(URL.parse(url)?.hostname.endsWith(".mywhoosh.com"));
   }
 
   function fitKey(url) {
@@ -242,7 +226,7 @@
       if (path) {
         return path;
       }
-    } catch (_) {
+    } catch {
     }
 
     const noQuery = String(url || "").split("?")[0].trim().toLowerCase();
@@ -250,15 +234,11 @@
   }
 
   function activityKey(activity) {
-    const id =
-      activity?.activityFileId ??
-      activity?.fileId ??
-      activity?.activity_file_id ??
-      activity?.id ??
-      null;
-
-    if (id !== null && id !== undefined && String(id).trim() !== "") {
-      return `activity:${String(id).trim()}`;
+    const id = String(
+      activity?.activityFileId ?? activity?.fileId ?? activity?.activity_file_id ?? activity?.id ?? ""
+    ).trim();
+    if (id) {
+      return `activity:${id}`;
     }
 
     const url = activity?.downloadUrl || activity?.url || "";
@@ -271,7 +251,7 @@
       if (utfMatch?.[1]) {
         try {
           return decodeURIComponent(utfMatch[1]);
-        } catch (_) {
+        } catch {
           return utfMatch[1];
         }
       }
@@ -287,7 +267,7 @@
       if (name) {
         return decodeURIComponent(name);
       }
-    } catch (_) {
+    } catch {
     }
 
     return `mywhoosh_activity_${Date.now()}_${index}.fit`;
@@ -314,22 +294,8 @@
   }
 
   function hasUploadFailures(bodyObj) {
-    const direct = bodyObj?.failures;
-    const detailed = bodyObj?.detailedImportResult?.failures;
-
-    if (Array.isArray(direct) && direct.length > 0) {
-      return true;
-    }
-
-    if (Array.isArray(detailed) && detailed.length > 0) {
-      return true;
-    }
-
-    if (bodyObj && bodyObj.success === false) {
-      return true;
-    }
-
-    return false;
+    const failureLists = [bodyObj?.failures, bodyObj?.detailedImportResult?.failures];
+    return bodyObj?.success === false || failureLists.some((failures) => Array.isArray(failures) && failures.length > 0);
   }
 
   function wait(ms) {
@@ -350,14 +316,14 @@
     const keys = Array.isArray(data?.[PENDING_KEYS_STORAGE]) ? data[PENDING_KEYS_STORAGE] : [];
 
     return {
-      keys: keys.map((key) => String(key)).filter((key) => key !== ""),
+      keys: keys.map(String).filter(Boolean),
       ready: data?.[PENDING_KEYS_READY_STORAGE] === true
     };
   }
 
   async function setPendingActivityKeys(keys) {
     await chrome.storage.local.set({
-      [PENDING_KEYS_STORAGE]: Array.from(new Set(keys || [])).map((key) => String(key)),
+      [PENDING_KEYS_STORAGE]: [...new Set(keys)].map(String),
       [PENDING_KEYS_READY_STORAGE]: true
     });
   }
@@ -406,132 +372,26 @@
     return { migrated: true, clearedKeys };
   }
 
-  function chromeTabsQuery(queryInfo) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.query(queryInfo, (tabs) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(tabs || []);
-      });
-    });
-  }
-
-  function chromeTabsCreate(createProperties) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.create(createProperties, (tab) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(tab);
-      });
-    });
-  }
-
-  function chromeTabsUpdate(tabId, updateProperties) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.update(tabId, updateProperties, (tab) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(tab);
-      });
-    });
-  }
-
-  function chromeTabsGet(tabId) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.get(tabId, (tab) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(tab || null);
-      });
-    });
-  }
-
-  function chromeTabsRemove(tabIds) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.remove(tabIds, () => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
+  async function waitForTabComplete(tabId, timeoutMs = 60000) {
+    const { promise: tabCompleted, resolve, reject } = Promise.withResolvers();
+    const onUpdated = (updatedTabId, changeInfo, tab) => {
+      if (updatedTabId === tabId && (changeInfo.status === "complete" || tab?.status === "complete")) {
         resolve();
-      });
-    });
-  }
+      }
+    };
 
-  function waitForTabComplete(tabId, timeoutMs = 60000) {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let timer = null;
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for tab ${tabId}`)), timeoutMs);
 
-      const cleanup = () => {
-        if (timer) {
-          clearTimeout(timer);
-        }
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-      };
-
-      const finish = () => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        cleanup();
-        resolve();
-      };
-
-      const fail = (error) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        cleanup();
-        reject(error);
-      };
-
-      const onUpdated = (updatedTabId, changeInfo, tab) => {
-        if (updatedTabId !== tabId) {
-          return;
-        }
-        if (changeInfo.status === "complete" || tab?.status === "complete") {
-          finish();
-        }
-      };
-
-      chrome.tabs.onUpdated.addListener(onUpdated);
-      timer = setTimeout(() => {
-        fail(new Error(`Timed out waiting for tab ${tabId}`));
-      }, timeoutMs);
-
-      chrome.tabs.get(tabId, (tab) => {
-        if (chrome.runtime.lastError) {
-          fail(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        if (tab?.status === "complete") {
-          finish();
-        }
-      });
-    });
-  }
-
-  function sendMessageToTab(tabId, message) {
-    return new Promise((resolve, reject) => {
-      chrome.tabs.sendMessage(tabId, message, (response) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(response);
-      });
-    });
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab?.status !== "complete") {
+        await tabCompleted;
+      }
+    } finally {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+    }
   }
 
   async function injectMyWhooshContentScript(tabId) {
@@ -543,7 +403,7 @@
 
   async function sendMessageToTabWithRetry(tabId, message) {
     try {
-      return await sendMessageToTab(tabId, message);
+      return await chrome.tabs.sendMessage(tabId, message);
     } catch (error) {
       const text = errorText(error).toLowerCase();
       if (!text.includes("receiving end does not exist")) {
@@ -555,7 +415,7 @@
         messageType: message?.type || ""
       });
       await injectMyWhooshContentScript(tabId);
-      return await sendMessageToTab(tabId, message);
+      return await chrome.tabs.sendMessage(tabId, message);
     }
   }
 
@@ -637,11 +497,6 @@
     SYNC_STATE_VERSION_STORAGE,
     activityKey,
     appendLog,
-    chromeTabsCreate,
-    chromeTabsGet,
-    chromeTabsQuery,
-    chromeTabsRemove,
-    chromeTabsUpdate,
     clearStoredMyWhooshAuth,
     collectMyWhooshAuth,
     ensureStrictStateMigration,

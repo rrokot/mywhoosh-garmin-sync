@@ -71,8 +71,8 @@ function loadWithStrava({
       return html ? editFormStub() : { querySelector: () => null };
     }
   };
-  chrome.tabs.create = (props, cb) => { openedTabs.push(withoutVmPrototypes(props)); cb({ id: 7 }); };
-  chrome.tabs.remove = (id, cb) => { closedTabs.push(id); cb(); };
+  chrome.tabs.create = async (props) => { openedTabs.push(withoutVmPrototypes(props)); return { id: 7 }; };
+  chrome.tabs.remove = async (id) => { closedTabs.push(id); };
   chrome.scripting.executeScript = async ({ func, args }) => [{ result: await func(...args) }];
   return { MWG, chrome, listed, saved, openedTabs, closedTabs };
 }

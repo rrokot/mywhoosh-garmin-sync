@@ -24,7 +24,7 @@ function createStorageAreaStub(initial = {}) {
     const list = Array.isArray(keys) ? keys : [keys];
     const result = {};
     for (const key of list) {
-      if (Object.prototype.hasOwnProperty.call(data, key)) {
+      if (Object.hasOwn(data, key)) {
         result[key] = data[key];
       }
     }
@@ -65,12 +65,12 @@ function createChromeStub(options = {}) {
     },
     notificationsApi: null,
     tabs: {
-      query: (_query, cb) => cb([]),
-      create: (_props, cb) => cb({ id: 1 }),
-      update: (_id, _props, cb) => cb({ id: 1 }),
-      get: (_id, cb) => cb({ id: 1, status: "complete" }),
-      remove: (_ids, cb) => cb(),
-      sendMessage: (_id, _msg, cb) => cb({ ok: true }),
+      query: async () => [],
+      create: async () => ({ id: 1 }),
+      update: async () => ({ id: 1 }),
+      get: async () => ({ id: 1, status: "complete" }),
+      remove: async () => {},
+      sendMessage: async () => ({ ok: true }),
       onUpdated: { addListener() {}, removeListener() {} },
       onRemoved: { addListener() {}, removeListener() {} }
     },
@@ -84,11 +84,9 @@ function loadMwg(options = {}) {
   const chromeStub = createChromeStub(options);
   chromeStub.notifications = {
     created: [],
-    create(id, opts, cb) {
+    async create(id, opts) {
       chromeStub.notifications.created.push({ id, opts });
-      if (typeof cb === "function") {
-        cb(id);
-      }
+      return id;
     }
   };
 

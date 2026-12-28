@@ -49,13 +49,7 @@
       data?.data?.fileUrl
     ];
 
-    for (const candidate of candidates) {
-      if (typeof candidate === "string" && candidate.startsWith("http")) {
-        return candidate;
-      }
-    }
-
-    return null;
+    return candidates.find((candidate) => typeof candidate === "string" && candidate.startsWith("http")) ?? null;
   }
 
   function extractFileId(activity) {
@@ -66,13 +60,7 @@
       activity?.id
     ];
 
-    for (const id of candidates) {
-      if (id !== null && id !== undefined && String(id).trim() !== "") {
-        return String(id).trim();
-      }
-    }
-
-    return null;
+    return candidates.map((id) => String(id ?? "").trim()).find(Boolean) ?? null;
   }
 
   function uniqueActivities(activities) {
@@ -85,7 +73,7 @@
       }
     }
 
-    return Array.from(activitiesByKey.values());
+    return [...activitiesByKey.values()];
   }
 
   function encryptMyWhooshPayload(payload) {
@@ -115,7 +103,7 @@
 
     try {
       data = rawText ? JSON.parse(rawText) : null;
-    } catch (_) {
+    } catch {
       data = rawText;
     }
 

@@ -11,11 +11,6 @@
     blocksActivityKey,
     buildBlocksFitUrl,
     clearStoredMyWhooshAuth,
-    chromeTabsCreate,
-    chromeTabsGet,
-    chromeTabsQuery,
-    chromeTabsRemove,
-    chromeTabsUpdate,
     EXTENSION_VERSION,
     LOG_LINES_STORAGE,
     MYWHOOSH_APP_ENTRY_URL,
@@ -125,11 +120,11 @@
   }
 
   async function openSignInTab(url, service) {
-    const [activeTab] = await chromeTabsQuery({
+    const [activeTab] = await chrome.tabs.query({
       active: true,
       lastFocusedWindow: true
     });
-    const authTab = await chromeTabsCreate({
+    const authTab = await chrome.tabs.create({
       url,
       active: true
     });
@@ -154,15 +149,15 @@
 
     if (authTab.tabId) {
       try {
-        await chromeTabsRemove(authTab.tabId);
-      } catch (_) {
+        await chrome.tabs.remove(authTab.tabId);
+      } catch {
       }
     }
 
     if (authTab.previousTabId) {
       try {
-        await chromeTabsUpdate(authTab.previousTabId, { active: true });
-      } catch (_) {
+        await chrome.tabs.update(authTab.previousTabId, { active: true });
+      } catch {
       }
     }
   }
@@ -195,7 +190,7 @@
           { id: authTab.tabId, url: MYWHOOSH_APP_ENTRY_URL },
           "interactive-auth-tab"
         );
-      } catch (_) {
+      } catch {
         refreshedAuth = null;
       }
 
@@ -250,8 +245,8 @@
       }
 
       try {
-        await chromeTabsGet(signInTab.tabId);
-      } catch (_) {
+        await chrome.tabs.get(signInTab.tabId);
+      } catch {
         throw new Error("Blocks sign-in tab was closed before login. Retry and sign in.");
       }
     }
@@ -284,7 +279,7 @@
         "syncStatusAt",
         "syncStatusMessage"
       ]);
-    } catch (_) {
+    } catch {
       return;
     }
 
@@ -637,7 +632,7 @@
       }
     }
 
-    await setPendingActivityKeys(Array.from(keysToRetry));
+    await setPendingActivityKeys([...keysToRetry]);
   }
 
   async function syncMyWhoosh(tab) {
@@ -808,21 +803,14 @@
         return false;
       }
 
-      chrome.tabs.get(tabId, (tab) => {
-        if (chrome.runtime.lastError || !tab) {
-          sendResponse({
-            ok: false,
-            error: chrome.runtime.lastError?.message || "Tab not found"
-          });
-          return;
-        }
-
-        if (!beginSyncRun(tab, source)) {
-          sendResponse({ ok: false, error: "Sync is already running." });
-          return;
-        }
-        sendResponse({ ok: true });
-      });
+      chrome.tabs
+        .get(tabId)
+        .then((tab) => {
+          sendResponse(beginSyncRun(tab, source) ? { ok: true } : { ok: false, error: "Sync is already running." });
+        })
+        .catch((error) => {
+          sendResponse({ ok: false, error: errorText(error) });
+        });
       return true;
     }
 

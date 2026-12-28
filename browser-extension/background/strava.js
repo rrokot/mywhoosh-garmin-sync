@@ -7,7 +7,7 @@
   const DAY_MS = 24 * 60 * 60 * 1000;
   const STRAVA_NAMING_RETRY_PERIOD_MS = 7 * DAY_MS;
   const STRAVA_MAX_PAGES = 5;
-  const { appendLog, chromeTabsCreate, chromeTabsRemove, waitForTabComplete } = MWG;
+  const { appendLog, waitForTabComplete } = MWG;
 
   function isWithinRetryPeriod(queuedRide) {
     return Date.now() - queuedRide.queuedAt < STRAVA_NAMING_RETRY_PERIOD_MS;
@@ -134,12 +134,12 @@
   }
 
   async function withBackgroundStravaTab(useTab) {
-    const tab = await chromeTabsCreate({ url: STRAVA_TRAINING_URL, active: false });
+    const tab = await chrome.tabs.create({ url: STRAVA_TRAINING_URL, active: false });
     try {
       await waitForTabComplete(tab.id);
       return await useTab(tab.id);
     } finally {
-      await chromeTabsRemove(tab.id).catch(() => {});
+      await chrome.tabs.remove(tab.id).catch(() => {});
     }
   }
 
