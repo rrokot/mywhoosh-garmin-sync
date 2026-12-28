@@ -7,6 +7,7 @@ Chrome extension only. Code: `browser-extension/`. Tests: `tests/`.
 - Upload to Garmin through `connectapi`; process only activities not already marked as processed.
 - Mark an activity processed only after `uploaded` or `duplicate`, and persist `processedFitKeys` after each activity.
 - After `uploaded`, copy the source name to the Garmin activity; a failed rename never fails the upload. Leave names of `duplicate` activities alone.
+- Garmin does not pass names on to Strava. Queue each uploaded Blocks ride in `stravaNamingQueue` and rename its Strava copy, matched by local start time, from a background strava.com tab. Send tags and `activity[trainer]` as the site's edit form does, or Strava clears them. Never fail the upload or ask for a Strava login because of it.
 - Reuse stored `mywhooshAuth` and the current Chrome Garmin and Blocks sessions. When login is needed, open the relevant tab and resume automatically.
 - From Blocks, upload only rides from its own player (`sendable: true`); its other activities come from Garmin, Strava or MyWhoosh.
 - Keep flat `MWGLOG` entries in `chrome.storage.local.syncLogLines`. Debounce writes; flush errors immediately.

@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { loadMwg, createChromeStub, EXTENSION_DIR } = require("./harness");
 
-const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/blocks.js", "background/service-worker.js"];
+const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/blocks.js", "background/strava.js", "background/service-worker.js"];
 
 // Every module pulls its dependencies out of the shared MWG namespace, where a
 // typo silently yields undefined instead of failing at load time.
@@ -100,6 +100,8 @@ test("the manifest matches the hosts the code talks to", () => {
     MWG.BLOCKS_IDENTITY_URL,
     MWG.BLOCKS_ACTIVITIES_URL,
     MWG.BLOCKS_FIT_URL,
+    MWG.STRAVA_ACTIVITIES_URL,
+    MWG.STRAVA_TRAINING_URL,
     MWG.GARMIN_CONNECTAPI_UPLOAD_URL,
     MWG.GARMIN_SSO_SIGNIN_URL,
     MWG.GARMIN_OAUTH_CONSUMER_URL

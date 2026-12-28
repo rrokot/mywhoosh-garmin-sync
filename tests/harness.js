@@ -12,7 +12,8 @@ const MODULE_FILES = [
   "background/runtime.js",
   "background/garmin.js",
   "background/mywhoosh.js",
-  "background/blocks.js"
+  "background/blocks.js",
+  "background/strava.js"
 ];
 
 function createStorageAreaStub(initial = {}) {

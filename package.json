@@ -1,10 +1,10 @@
 {
   "name": "mywhoosh-garmin-sync",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Chrome extension that uploads MyWhoosh and Blocks FIT activities to Garmin Connect.",
   "scripts": {
-    "check": "node --check browser-extension/background.js && node --check browser-extension/background/runtime.js && node --check browser-extension/background/garmin.js && node --check browser-extension/background/mywhoosh.js && node --check browser-extension/background/blocks.js && node --check browser-extension/background/service-worker.js && node --check browser-extension/content/mywhoosh-auth.js && node --check browser-extension/popup/popup.js",
+    "check": "node --check browser-extension/background.js && node --check browser-extension/background/runtime.js && node --check browser-extension/background/garmin.js && node --check browser-extension/background/mywhoosh.js && node --check browser-extension/background/blocks.js && node --check browser-extension/background/strava.js && node --check browser-extension/background/service-worker.js && node --check browser-extension/content/mywhoosh-auth.js && node --check browser-extension/popup/popup.js",
     "test": "node --test \"tests/*.test.js\"",
     "verify": "npm run check && npm test"
   }

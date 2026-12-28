@@ -56,7 +56,12 @@
     return Object.entries(data?.activities || {}).flatMap(([day, activities]) =>
       (Array.isArray(activities) ? activities : [])
         .filter((activity) => activity?.id)
-        .map((activity) => ({ id: String(activity.id), day, name: activity.title || activity.name || "" }))
+        .map((activity) => ({
+          id: String(activity.id),
+          day,
+          name: activity.title || activity.name || "",
+          startLocal: activity.startLocal || ""
+        }))
     );
   }
 

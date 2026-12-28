@@ -35,19 +35,27 @@ const LIST = {
     "2026-12-19": [{ id: "whoosh" }],
     "2026-12-24": [{ id: "road" }],
     "2026-12-26": [
-      { id: "player", name: "Порог 3×5 · via BLOCKS", title: null },
-      { id: "player2", name: "Default name", title: "Renamed by me" }
+      { id: "player", name: "Порог 3×5 · via BLOCKS", title: null, startLocal: "2026-12-26T17:22:31.000Z" },
+      { id: "player2", name: "Default name", title: "Renamed by me", startLocal: "2026-12-26T19:00:00.000Z" }
     ]
   }
 };
 const SENDABLE = { player: true, player2: true };
 
-function blocksServer({ signedIn = () => true, detailStatus = {}, fitStatus = {} } = {}) {
+function blocksServer({
+  signedIn = () => true,
+  detailStatus = {},
+  fitStatus = {},
+  stravaPage = () => jsonResponse({}, 401)
+} = {}) {
   const requests = [];
   const fetch = async (rawUrl, init = {}) => {
     const url = new URL(rawUrl);
     requests.push({ url, credentials: init.credentials });
 
+    if (url.host === "www.strava.com") {
+      return stravaPage();
+    }
     if (url.pathname === "/api/account/identity") {
       return signedIn() ? jsonResponse({ name: "x" }) : jsonResponse({ error: "unauthorized" }, 401);
     }
@@ -73,8 +81,8 @@ test("only rides from the Blocks player are selected", async () => {
   const scan = await MWG.fetchNewBlocksRides({ today: TODAY });
 
   assert.deepEqual(plain(scan.rides), [
-    { id: "player", day: "2026-12-26", name: "Порог 3×5 · via BLOCKS" },
-    { id: "player2", day: "2026-12-26", name: "Renamed by me" }
+    { id: "player", day: "2026-12-26", name: "Порог 3×5 · via BLOCKS", startLocal: "2026-12-26T17:22:31.000Z" },
+    { id: "player2", day: "2026-12-26", name: "Renamed by me", startLocal: "2026-12-26T19:00:00.000Z" }
   ]);
   assert.equal(server.requests[0].url.search, "?from=2026-11-27&to=2026-12-27");
   assert.ok(server.requests.every((request) => request.credentials === "include"));
@@ -135,8 +143,13 @@ async function runBlocksSync({
   const closedTabs = [];
   const uploads = [];
   const named = [];
+  const stravaRenames = [];
   let onMessage = null;
 
+  chrome.scripting.executeScript = async ({ args: [url, activity] }) => {
+    stravaRenames.push([url.split("/").pop(), activity.name]);
+    return [{ result: { saved: true } }];
+  };
   chrome.runtime.onMessage = { addListener: (fn) => { onMessage = fn; } };
   chrome.tabs.create = (props, cb) => { openedTabs.push(props.url); cb({ id: 7 }); };
   chrome.tabs.remove = (id, cb) => { closedTabs.push(id); cb(); };
@@ -167,7 +180,7 @@ async function runBlocksSync({
   for (let i = 0; i < 200 && !["finished", "error"].includes(state.syncStatus); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return { state, uploads, named, openedTabs, closedTabs };
+  return { state, uploads, named, stravaRenames, openedTabs, closedTabs };
 }
 
 test("a Blocks run marks only uploaded and duplicate rides as processed", async () => {
@@ -206,6 +219,37 @@ test("uploaded rides keep their Blocks names, and a failed rename does not fail 
   assert.equal(run.state.lastUploadSummary.uploaded, 2);
   assert.equal(run.state.lastUploadSummary.failed, 0);
   assert.match(run.state.syncStatusMessage, /not named in Garmin: 1/);
+});
+
+test("uploaded rides are named in Strava once they arrive, the rest is reported", async () => {
+  let checks = 0;
+  const run = await runBlocksSync({
+    server: blocksServer({
+      stravaPage: () => {
+        checks += 1;
+        const arrived = { id: 100, name: "Evening Ride", start_date_local_raw: Date.UTC(2026, 11, 26, 17, 22, 31) / 1000 };
+        return jsonResponse({ models: checks > 2 ? [arrived] : [] });
+      }
+    })
+  });
+
+  assert.equal(run.state.syncStatus, "finished");
+  assert.deepEqual(run.stravaRenames, [["100", "Порог 3×5 · via BLOCKS"]]);
+  assert.equal(run.state.lastUploadSummary.uploaded, 2);
+  assert.equal(run.state.lastUploadSummary.failed, 0);
+  assert.match(run.state.syncStatusMessage, /not named in Strava: 1/);
+  assert.deepEqual(plain(run.state.stravaNamingQueue).map((ride) => ride.id), ["player2"]);
+});
+
+test("a broken Strava does not fail the upload", async () => {
+  const run = await runBlocksSync({
+    server: blocksServer({ stravaPage: () => jsonResponse({}, 503) })
+  });
+
+  assert.equal(run.state.syncStatus, "finished");
+  assert.equal(run.state.lastUploadSummary.failed, 0);
+  assert.deepEqual(plain(run.state.processedFitKeys), { "blocks:player": true, "blocks:player2": true });
+  assert.match(run.state.syncStatusMessage, /not named in Strava: 2/);
 });
 
 test("a signed-out Blocks run opens the login tab and resumes by itself", async () => {

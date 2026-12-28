@@ -6,5 +6,6 @@ importScripts(
   "background/garmin.js",
   "background/mywhoosh.js",
   "background/blocks.js",
+  "background/strava.js",
   "background/service-worker.js"
 );

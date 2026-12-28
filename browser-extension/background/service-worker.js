@@ -4,6 +4,8 @@
   const SIGN_IN_POLL_INTERVAL_MS = 2500;
   const NO_ACTIVITIES_PROGRESS_INTERVAL_MS = 12000;
   const PROGRESS_NOTIFY_EVERY_N_ITEMS = 3;
+  const STRAVA_ARRIVAL_CHECKS = 24;
+  const STRAVA_ARRIVAL_CHECK_INTERVAL_MS = 5000;
   const {
     BLOCKS_APP_ENTRY_URL,
     blocksActivityKey,
@@ -29,11 +31,14 @@
     flushLogs,
     getPendingActivityKeys,
     getProcessedKeysMap,
+    getStravaNamingQueue,
     getStoredMyWhooshAuth,
     isBlocksSignedIn,
     isMyWhooshUrl,
+    nameQueuedRidesInStrava,
     nameUploadedActivity,
     notify,
+    queueStravaName,
     resetGarminCaches,
     resetRuntimeCaches,
     saveLastError,
@@ -308,6 +313,7 @@
       duplicate: summary.duplicate,
       failed: summary.failed,
       unnamed: summary.unnamed || 0,
+      unnamedInStrava: summary.unnamedInStrava || 0,
       scannedPages: summary.scannedPages,
       stoppedEarly: summary.stoppedEarly,
       firstFailure: firstFailed ? `${firstFailed.fileId || firstFailed.key}: ${firstFailed.detail}` : ""
@@ -318,9 +324,12 @@
     const firstFailed = summary.items.find((item) => item.status === "failed");
     const failSuffix = firstFailed?.detail ? ` | first fail: ${firstFailed.detail}` : "";
     const unnamedSuffix = summary.unnamed ? ` | not named in Garmin: ${summary.unnamed}` : "";
+    const unnamedInStravaSuffix = summary.unnamedInStrava
+      ? ` | not named in Strava: ${summary.unnamedInStrava}`
+      : "";
     const noNewSuffix = Number(summary.totalNew || 0) <= 0 ? " | no new activities" : "";
 
-    return `Uploaded: ${summary.uploaded}, Duplicate: ${summary.duplicate}, Failed: ${summary.failed}${migrationSuffix}${noNewSuffix}${unnamedSuffix}${failSuffix}`;
+    return `Uploaded: ${summary.uploaded}, Duplicate: ${summary.duplicate}, Failed: ${summary.failed}${migrationSuffix}${noNewSuffix}${unnamedSuffix}${unnamedInStravaSuffix}${failSuffix}`;
   }
 
   function createProgressReporter() {
@@ -396,6 +405,30 @@
     }
   }
 
+  async function carryNamesToStrava(summary) {
+    const checks = summary.uploaded > 0 ? STRAVA_ARRIVAL_CHECKS : 1;
+
+    try {
+      for (let check = 1; check <= checks; check += 1) {
+        summary.unnamedInStrava = await nameQueuedRidesInStrava();
+        if (!summary.unnamedInStrava || check === checks) {
+          break;
+        }
+        await setRunningStatus(`Waiting for Strava to name rides: ${summary.unnamedInStrava}`);
+        await wait(STRAVA_ARRIVAL_CHECK_INTERVAL_MS);
+      }
+      if (summary.unnamedInStrava) {
+        await appendLog("warn", "Rides have not reached Strava yet", { waiting: summary.unnamedInStrava });
+      }
+    } catch (error) {
+      summary.unnamedInStrava = (await getStravaNamingQueue()).length;
+      await appendLog("warn", "Rides not named in Strava", {
+        waiting: summary.unnamedInStrava,
+        error: errorText(error)
+      });
+    }
+  }
+
   async function uploadActivities({
     activities,
     keyOf,
@@ -404,7 +437,8 @@
     processed,
     summary,
     onProgress,
-    uploadActivity
+    uploadActivity,
+    onUploaded = async () => {}
   }) {
     await onProgress({
       phase: "uploading",
@@ -441,6 +475,7 @@
         await appendLog("info", "Activity processed", item);
 
         if (result.status === "uploaded") {
+          await onUploaded(activity);
           await carryNameToGarmin(nameOf(activity), result.importResult, summary, key);
         }
       } catch (error) {
@@ -511,8 +546,10 @@
         uploadOne(buildBlocksFitUrl(ride), index, {
           credentials: "include",
           filename: `blocks_${rideId}.fit`
-        })
+        }),
+      onUploaded: queueStravaName
     });
+    await carryNamesToStrava(summary);
 
     await saveFinishedRun("Blocks", summary, onProgress);
     return summary;
