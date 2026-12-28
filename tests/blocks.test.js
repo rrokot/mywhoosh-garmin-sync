@@ -120,8 +120,8 @@ test("the FIT url carries the timezone offset of the ride day", async () => {
 
   assert.equal(url.searchParams.get("activity"), "player");
   assert.equal(
-    Number(url.searchParams.get("tzOffsetMin")),
-    -new Date("2026-12-26T12:00:00").getTimezoneOffset()
+    url.searchParams.get("tzOffsetMin"),
+    String(-new Date("2026-12-26T12:00:00").getTimezoneOffset())
   );
 });
 
