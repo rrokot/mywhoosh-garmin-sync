@@ -1,7 +1,5 @@
 "use strict";
 
-// Loads the real background modules in a vm sandbox with a minimal Chrome
-// stub, so the pure helpers can be tested without a browser.
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -122,10 +120,8 @@ function loadMwg(options = {}) {
   return { MWG: context.MWG, chrome: chromeStub, context };
 }
 
-// Values built inside the vm have their own intrinsics, so deepEqual against
-// plain Node objects would fail on prototype identity alone.
-function plain(value) {
+function withoutVmPrototypes(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-module.exports = { loadMwg, createChromeStub, createStorageAreaStub, plain, EXTENSION_DIR };
+module.exports = { loadMwg, createChromeStub, createStorageAreaStub, withoutVmPrototypes, EXTENSION_DIR };

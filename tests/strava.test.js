@@ -2,12 +2,12 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadMwg, plain } = require("./harness");
+const { loadMwg, withoutVmPrototypes } = require("./harness");
 
 const LIST_URL = "https://www.strava.com/athlete/training_activities";
 const RIDE = { id: "r1", name: "Порог 3×5", startLocal: "2026-12-26T17:22:31.000Z" };
 const RIDE_START = Date.UTC(2026, 11, 26, 17, 22, 31) / 1000;
-const DAY = 24 * 60 * 60;
+const DAY_SECONDS = 24 * 60 * 60;
 
 function stravaActivity(overrides = {}) {
   return {
@@ -71,7 +71,7 @@ function loadWithStrava({
       return html ? editFormStub() : { querySelector: () => null };
     }
   };
-  chrome.tabs.create = (props, cb) => { openedTabs.push(plain(props)); cb({ id: 7 }); };
+  chrome.tabs.create = (props, cb) => { openedTabs.push(withoutVmPrototypes(props)); cb({ id: 7 }); };
   chrome.tabs.remove = (id, cb) => { closedTabs.push(id); cb(); };
   chrome.scripting.executeScript = async ({ func, args }) => [{ result: await func(...args) }];
   return { MWG, chrome, listed, saved, openedTabs, closedTabs };
@@ -82,17 +82,17 @@ test("a ride that came through Garmin gets its source name, tags and the indoor 
     pages: [[
       stravaActivity({ id: 101, name: "Morning Run", start_date_local_raw: RIDE_START + 1 }),
       stravaActivity(),
-      stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY })
+      stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY_SECONDS })
     ]]
   });
-  await strava.MWG.queueStravaName(RIDE);
+  await strava.MWG.queueRideForStravaNaming(RIDE);
 
-  assert.equal(await strava.MWG.nameQueuedRidesInStrava(), 0);
+  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
 
   assert.equal(strava.saved.length, 1);
   assert.equal(strava.saved[0].url, `${LIST_URL}/100`);
   assert.deepEqual(strava.saved[0].body, {
-    ...plain(stravaActivity({ name: "Порог 3×5" })),
+    ...withoutVmPrototypes(stravaActivity({ name: "Порог 3×5" })),
     "activity[tags][]": ["", "Race"],
     "activity[trainer]": ["0", "1"]
   });
@@ -100,16 +100,16 @@ test("a ride that came through Garmin gets its source name, tags and the indoor 
   assert.deepEqual(strava.listed, [{ page: 1, credentials: "include" }]);
   assert.deepEqual(strava.openedTabs, [{ url: "https://www.strava.com/athlete/training", active: false }]);
   assert.deepEqual(strava.closedTabs, [7]);
-  assert.deepEqual(plain(await strava.MWG.getStravaNamingQueue()), []);
+  assert.deepEqual(withoutVmPrototypes(await strava.MWG.getStravaNamingQueue()), []);
 });
 
 test("a copy sent by Blocks itself is left alone together with its duplicate", async () => {
   const strava = loadWithStrava({
     pages: [[stravaActivity(), stravaActivity({ id: 102, name: "Порог 3×5 · via BLOCKS" })]]
   });
-  await strava.MWG.queueStravaName(RIDE);
+  await strava.MWG.queueRideForStravaNaming(RIDE);
 
-  assert.equal(await strava.MWG.nameQueuedRidesInStrava(), 0);
+  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
   assert.deepEqual(strava.saved, []);
   assert.deepEqual(strava.openedTabs, []);
 });
@@ -117,14 +117,14 @@ test("a copy sent by Blocks itself is left alone together with its duplicate", a
 test("a ride that has not arrived stays queued, and older pages are read until its date", async () => {
   const strava = loadWithStrava({
     pages: [
-      [stravaActivity({ id: 103, start_date_local_raw: RIDE_START + DAY })],
-      [stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY })],
-      [stravaActivity({ id: 98, start_date_local_raw: RIDE_START - 2 * DAY })]
+      [stravaActivity({ id: 103, start_date_local_raw: RIDE_START + DAY_SECONDS })],
+      [stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY_SECONDS })],
+      [stravaActivity({ id: 98, start_date_local_raw: RIDE_START - 2 * DAY_SECONDS })]
     ]
   });
-  await strava.MWG.queueStravaName(RIDE);
+  await strava.MWG.queueRideForStravaNaming(RIDE);
 
-  assert.equal(await strava.MWG.nameQueuedRidesInStrava(), 1);
+  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 1);
   assert.deepEqual(strava.listed.map((request) => request.page), [1, 2]);
   assert.deepEqual(strava.saved, []);
   assert.equal((await strava.MWG.getStravaNamingQueue()).length, 1);
@@ -132,7 +132,7 @@ test("a ride that has not arrived stays queued, and older pages are read until i
 
 test("a rejected rename keeps the ride queued and closes the tab", async () => {
   const strava = loadWithStrava({ pages: [[stravaActivity()]], saveStatus: 422 });
-  await strava.MWG.queueStravaName(RIDE);
+  await strava.MWG.queueRideForStravaNaming(RIDE);
 
   await assert.rejects(strava.MWG.nameQueuedRidesInStrava(), /Strava rename failed: HTTP 422/);
   assert.equal((await strava.MWG.getStravaNamingQueue()).length, 1);
@@ -141,7 +141,7 @@ test("a rejected rename keeps the ride queued and closes the tab", async () => {
 
 test("nothing is saved when the Strava edit form is missing, as that would drop tags", async () => {
   const strava = loadWithStrava({ pages: [[stravaActivity()]], hasEditForm: false });
-  await strava.MWG.queueStravaName(RIDE);
+  await strava.MWG.queueRideForStravaNaming(RIDE);
 
   await assert.rejects(strava.MWG.nameQueuedRidesInStrava(), /edit form not found/);
   assert.deepEqual(strava.saved, []);
@@ -149,12 +149,12 @@ test("nothing is saved when the Strava edit form is missing, as that would drop 
 
 test("signed out of Strava: ignored if it was never used here, reported otherwise", async () => {
   const unused = loadWithStrava({ listStatus: 401 });
-  await unused.MWG.queueStravaName(RIDE);
-  assert.equal(await unused.MWG.nameQueuedRidesInStrava(), 0);
-  assert.deepEqual(plain(await unused.MWG.getStravaNamingQueue()), []);
+  await unused.MWG.queueRideForStravaNaming(RIDE);
+  assert.equal((await unused.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
+  assert.deepEqual(withoutVmPrototypes(await unused.MWG.getStravaNamingQueue()), []);
 
   const expired = loadWithStrava({ listStatus: 401, storage: { stravaSessionSeen: true } });
-  await expired.MWG.queueStravaName(RIDE);
+  await expired.MWG.queueRideForStravaNaming(RIDE);
   await assert.rejects(expired.MWG.nameQueuedRidesInStrava(), /HTTP 401/);
   assert.equal((await expired.MWG.getStravaNamingQueue()).length, 1);
 });
@@ -162,12 +162,12 @@ test("signed out of Strava: ignored if it was never used here, reported otherwis
 test("nothing is requested without queued rides; nameless and week-old rides are not queued", async () => {
   const strava = loadWithStrava({
     storage: {
-      stravaNamingQueue: [{ id: "old", name: "Old", localStart: 1, queuedAt: Date.now() - 8 * DAY * 1000 }]
+      stravaNamingQueue: [{ id: "old", name: "Old", localStartSeconds: 1, queuedAt: Date.now() - 8 * DAY_SECONDS * 1000 }]
     }
   });
-  await strava.MWG.queueStravaName({ ...RIDE, name: " " });
-  await strava.MWG.queueStravaName({ ...RIDE, startLocal: "" });
+  await strava.MWG.queueRideForStravaNaming({ ...RIDE, name: " " });
+  await strava.MWG.queueRideForStravaNaming({ ...RIDE, startLocal: "" });
 
-  assert.equal(await strava.MWG.nameQueuedRidesInStrava(), 0);
+  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
   assert.deepEqual(strava.listed, []);
 });

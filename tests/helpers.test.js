@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadMwg, plain } = require("./harness");
+const { loadMwg, withoutVmPrototypes } = require("./harness");
 
 const { MWG } = loadMwg();
 
@@ -62,17 +62,17 @@ test("isMyWhooshUrl accepts mywhoosh subdomains only", () => {
 });
 
 test("normalizeActivitiesPayload handles every response shape", () => {
-  assert.deepEqual(plain(MWG.normalizeActivitiesPayload([1, 2])), { results: [1, 2], totalPages: 1 });
-  assert.deepEqual(plain(MWG.normalizeActivitiesPayload({ results: [1], totalPages: 4 })), {
+  assert.deepEqual(withoutVmPrototypes(MWG.normalizeActivitiesPayload([1, 2])), { results: [1, 2], totalPages: 1 });
+  assert.deepEqual(withoutVmPrototypes(MWG.normalizeActivitiesPayload({ results: [1], totalPages: 4 })), {
     results: [1],
     totalPages: 4
   });
-  assert.deepEqual(plain(MWG.normalizeActivitiesPayload({ data: { results: [1], lastPage: "3" } })), {
+  assert.deepEqual(withoutVmPrototypes(MWG.normalizeActivitiesPayload({ data: { results: [1], lastPage: "3" } })), {
     results: [1],
     totalPages: 3
   });
-  assert.deepEqual(plain(MWG.normalizeActivitiesPayload({ data: [1] })), { results: [1], totalPages: 1 });
-  assert.deepEqual(plain(MWG.normalizeActivitiesPayload({ nope: true })), { results: [], totalPages: 1 });
+  assert.deepEqual(withoutVmPrototypes(MWG.normalizeActivitiesPayload({ data: [1] })), { results: [1], totalPages: 1 });
+  assert.deepEqual(withoutVmPrototypes(MWG.normalizeActivitiesPayload({ nope: true })), { results: [], totalPages: 1 });
 });
 
 test("resolveDownloadUrl finds the url wherever the API puts it", () => {
@@ -90,7 +90,7 @@ test("uniqueActivities keeps the first entry per key", () => {
     { activityFileId: "2", tag: "other" }
   ]);
 
-  assert.deepEqual(plain(result.map((item) => item.tag)), ["first", "other"]);
+  assert.deepEqual(withoutVmPrototypes(result.map((item) => item.tag)), ["first", "other"]);
 });
 
 test("extractFileId walks the id aliases in order", () => {

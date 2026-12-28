@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { loadMwg, plain } = require("./harness");
+const { loadMwg, withoutVmPrototypes } = require("./harness");
 
 const ACTIVITY_URL = "https://connectapi.garmin.com/activity-service/activity";
 const IMPORT = {
@@ -80,13 +80,13 @@ test("an activity id in the upload response is used without polling", async () =
 });
 
 test("a stuck import, a rejected status and a rejected rename are reported", async () => {
-  await assert.rejects(loadWithGarmin().MWG.nameUploadedActivity(plain(IMPORT), "Ride"), /in time/);
+  await assert.rejects(loadWithGarmin().MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"), /in time/);
   await assert.rejects(
-    loadWithGarmin({ importStatuses: [500] }).MWG.nameUploadedActivity(plain(IMPORT), "Ride"),
+    loadWithGarmin({ importStatuses: [500] }).MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
     /import status failed: HTTP 500/
   );
   await assert.rejects(
-    loadWithGarmin({ importStatuses: [201], renameStatus: 403 }).MWG.nameUploadedActivity(plain(IMPORT), "Ride"),
+    loadWithGarmin({ importStatuses: [201], renameStatus: 403 }).MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
     /rename failed: HTTP 403/
   );
   await assert.rejects(loadWithGarmin().MWG.nameUploadedActivity(null, "Ride"), /no import id/);

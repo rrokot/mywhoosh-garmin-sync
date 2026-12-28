@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { loadMwg, plain, EXTENSION_DIR } = require("./harness");
+const { loadMwg, withoutVmPrototypes, EXTENSION_DIR } = require("./harness");
 
 const TODAY = new Date(2026, 11, 27, 9, 0, 0);
 
@@ -80,7 +80,7 @@ test("only rides from the Blocks player are selected", async () => {
 
   const scan = await MWG.fetchNewBlocksRides({ today: TODAY });
 
-  assert.deepEqual(plain(scan.rides), [
+  assert.deepEqual(withoutVmPrototypes(scan.rides), [
     { id: "player", day: "2026-12-26", name: "Порог 3×5 · via BLOCKS", startLocal: "2026-12-26T17:22:31.000Z" },
     { id: "player2", day: "2026-12-26", name: "Renamed by me", startLocal: "2026-12-26T19:00:00.000Z" }
   ]);
@@ -97,7 +97,7 @@ test("processed rides are not looked up again", async () => {
     isProcessed: (key) => key === "blocks:player"
   });
 
-  assert.deepEqual(plain(scan.rides).map((ride) => ride.id), ["player2"]);
+  assert.deepEqual(withoutVmPrototypes(scan.rides).map((ride) => ride.id), ["player2"]);
   assert.equal(scan.alreadyProcessed, 1);
   assert.ok(!server.requests.some((request) => request.url.pathname.endsWith("/player")));
 });
@@ -105,14 +105,13 @@ test("processed rides are not looked up again", async () => {
 test("a ride that disappeared is skipped, any other API failure stops the sync", async () => {
   const gone = loadMwg({ fetch: blocksServer({ detailStatus: { player: 404 } }).fetch });
   const scan = await gone.MWG.fetchNewBlocksRides({ today: TODAY });
-  assert.deepEqual(plain(scan.rides).map((ride) => ride.id), ["player2"]);
+  assert.deepEqual(withoutVmPrototypes(scan.rides).map((ride) => ride.id), ["player2"]);
 
   const broken = loadMwg({ fetch: blocksServer({ detailStatus: { player: 500 } }).fetch });
   await assert.rejects(broken.MWG.fetchNewBlocksRides({ today: TODAY }), /HTTP 500/);
 });
 
-test("signed-out is told apart from a broken API", async () => {
-  // The activity list answers 200 with no rides when signed out, so it cannot be used for this.
+test("signed-out is told apart from a broken API by identity, as the activity list answers 200 when signed out", async () => {
   const signedOut = loadMwg({ fetch: blocksServer({ signedIn: () => false }).fetch });
   assert.equal(await signedOut.MWG.isBlocksSignedIn(), false);
 
@@ -155,7 +154,7 @@ async function runBlocksSync({
   chrome.tabs.remove = (id, cb) => { closedTabs.push(id); cb(); };
   MWG.wait = async () => {};
   MWG.uploadOne = async (url, index, options) => {
-    uploads.push({ url: new URL(url), options: plain(options) });
+    uploads.push({ url: new URL(url), options: withoutVmPrototypes(options) });
     const status = uploadStatus(new URL(url).searchParams.get("activity"));
     if (status === "failed") {
       throw new Error("Garmin upload failed");
@@ -166,9 +165,9 @@ async function runBlocksSync({
     named.push([importResult.for, name]);
     return await nameActivity(name);
   };
-  // Keeps the rides inside the lookback window whatever the current date is.
-  const fetchNewBlocksRides = MWG.fetchNewBlocksRides;
-  MWG.fetchNewBlocksRides = (options) => fetchNewBlocksRides({ ...options, today: TODAY });
+  const fetchRidesUpTo = MWG.fetchNewBlocksRides;
+  const todayWithinRideLookback = TODAY;
+  MWG.fetchNewBlocksRides = (options) => fetchRidesUpTo({ ...options, today: todayWithinRideLookback });
 
   vm.runInContext(
     fs.readFileSync(path.join(EXTENSION_DIR, "background/service-worker.js"), "utf8"),
@@ -191,8 +190,8 @@ test("a Blocks run marks only uploaded and duplicate rides as processed", async 
   });
 
   assert.equal(run.state.syncStatus, "finished");
-  assert.deepEqual(plain(run.state.processedFitKeys), { "activity:1": true, "blocks:player": true });
-  assert.deepEqual(plain(run.state.pendingActivityKeys), ["activity:2"], "MyWhoosh retry state is untouched");
+  assert.deepEqual(withoutVmPrototypes(run.state.processedFitKeys), { "activity:1": true, "blocks:player": true });
+  assert.deepEqual(withoutVmPrototypes(run.state.pendingActivityKeys), ["activity:2"], "MyWhoosh retry state is untouched");
   assert.equal(run.state.lastUploadSummary.duplicate, 1);
   assert.equal(run.state.lastUploadSummary.failed, 1);
   assert.deepEqual(run.uploads[0].options, { credentials: "include", filename: "blocks_player.fit" });
@@ -215,7 +214,7 @@ test("uploaded rides keep their Blocks names, and a failed rename does not fail 
     ["blocks_player.fit", "Порог 3×5 · via BLOCKS"],
     ["blocks_player2.fit", "Renamed by me"]
   ]);
-  assert.deepEqual(plain(run.state.processedFitKeys), { "blocks:player": true, "blocks:player2": true });
+  assert.deepEqual(withoutVmPrototypes(run.state.processedFitKeys), { "blocks:player": true, "blocks:player2": true });
   assert.equal(run.state.lastUploadSummary.uploaded, 2);
   assert.equal(run.state.lastUploadSummary.failed, 0);
   assert.match(run.state.syncStatusMessage, /not named in Garmin: 1/);
@@ -238,7 +237,7 @@ test("uploaded rides are named in Strava once they arrive, the rest is reported"
   assert.equal(run.state.lastUploadSummary.uploaded, 2);
   assert.equal(run.state.lastUploadSummary.failed, 0);
   assert.match(run.state.syncStatusMessage, /not named in Strava: 1/);
-  assert.deepEqual(plain(run.state.stravaNamingQueue).map((ride) => ride.id), ["player2"]);
+  assert.deepEqual(withoutVmPrototypes(run.state.stravaNamingQueue).map((ride) => ride.id), ["player2"]);
 });
 
 test("a broken Strava does not fail the upload", async () => {
@@ -248,7 +247,7 @@ test("a broken Strava does not fail the upload", async () => {
 
   assert.equal(run.state.syncStatus, "finished");
   assert.equal(run.state.lastUploadSummary.failed, 0);
-  assert.deepEqual(plain(run.state.processedFitKeys), { "blocks:player": true, "blocks:player2": true });
+  assert.deepEqual(withoutVmPrototypes(run.state.processedFitKeys), { "blocks:player": true, "blocks:player2": true });
   assert.match(run.state.syncStatusMessage, /not named in Strava: 2/);
 });
 

@@ -38,7 +38,7 @@
     nameQueuedRidesInStrava,
     nameUploadedActivity,
     notify,
-    queueStravaName,
+    queueRideForStravaNaming,
     resetGarminCaches,
     resetRuntimeCaches,
     saveLastError,
@@ -405,18 +405,23 @@
     }
   }
 
+  async function waitUntilRidesAreNamedInStrava(maxChecks) {
+    let { stillUnnamed } = await nameQueuedRidesInStrava();
+
+    for (let checksDone = 1; stillUnnamed > 0 && checksDone < maxChecks; checksDone += 1) {
+      await setRunningStatus(`Waiting for Strava to name rides: ${stillUnnamed}`);
+      await wait(STRAVA_ARRIVAL_CHECK_INTERVAL_MS);
+      ({ stillUnnamed } = await nameQueuedRidesInStrava());
+    }
+
+    return stillUnnamed;
+  }
+
   async function carryNamesToStrava(summary) {
-    const checks = summary.uploaded > 0 ? STRAVA_ARRIVAL_CHECKS : 1;
+    const hasNewUploads = summary.uploaded > 0;
 
     try {
-      for (let check = 1; check <= checks; check += 1) {
-        summary.unnamedInStrava = await nameQueuedRidesInStrava();
-        if (!summary.unnamedInStrava || check === checks) {
-          break;
-        }
-        await setRunningStatus(`Waiting for Strava to name rides: ${summary.unnamedInStrava}`);
-        await wait(STRAVA_ARRIVAL_CHECK_INTERVAL_MS);
-      }
+      summary.unnamedInStrava = await waitUntilRidesAreNamedInStrava(hasNewUploads ? STRAVA_ARRIVAL_CHECKS : 1);
       if (summary.unnamedInStrava) {
         await appendLog("warn", "Rides have not reached Strava yet", { waiting: summary.unnamedInStrava });
       }
@@ -547,7 +552,7 @@
           credentials: "include",
           filename: `blocks_${rideId}.fit`
         }),
-      onUploaded: queueStravaName
+      onUploaded: queueRideForStravaNaming
     });
     await carryNamesToStrava(summary);
 

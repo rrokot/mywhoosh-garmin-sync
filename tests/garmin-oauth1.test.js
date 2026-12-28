@@ -21,9 +21,7 @@ function parseAuthorizationHeader(header) {
   return params;
 }
 
-// Independent RFC 5849 §3.4.1 implementation, so the assertion checks the
-// extension's base string rather than just re-running its own code.
-function expectedSignature({ method, url, consumerSecret, tokenSecret = "", extraParams = {}, oauthParams }) {
+function signIndependentlyPerRfc5849({ method, url, consumerSecret, tokenSecret = "", extraParams = {}, oauthParams }) {
   const encode = (value) =>
     encodeURIComponent(String(value)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
@@ -71,7 +69,7 @@ test("OAuth1 header signs a GET with query parameters", () => {
 
   assert.equal(
     params.oauth_signature,
-    expectedSignature({
+    signIndependentlyPerRfc5849({
       method: "GET",
       url,
       consumerSecret: "consumer-secret",
@@ -104,7 +102,7 @@ test("OAuth1 header signs a POST exchange with token and body params", () => {
   assert.equal(params.oauth_token, "oauth-token");
   assert.equal(
     params.oauth_signature,
-    expectedSignature({
+    signIndependentlyPerRfc5849({
       method: "POST",
       url,
       consumerSecret: "consumer-secret",

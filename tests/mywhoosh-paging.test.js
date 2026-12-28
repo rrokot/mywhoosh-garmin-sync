@@ -6,8 +6,7 @@ const { loadMwg } = require("./harness");
 
 const TOTAL_PAGES = 4;
 
-// Page N holds activities N0, N1: newest first, like the real API with sortDate=DESC.
-function pageActivities(page) {
+function pageActivitiesNewestFirst(page) {
   return [{ activityFileId: `${page}0` }, { activityFileId: `${page}1` }];
 }
 
@@ -21,7 +20,7 @@ function setup() {
     fetch: async (_url, init) => {
       const page = requestedPages.length + 1;
       requestedPages.push(page);
-      const body = JSON.stringify({ results: pageActivities(page), totalPages: TOTAL_PAGES });
+      const body = JSON.stringify({ results: pageActivitiesNewestFirst(page), totalPages: TOTAL_PAGES });
       assert.equal(init.method, "POST");
       return {
         ok: true,
@@ -91,14 +90,13 @@ test("paging continues past processed pages while new activities appear", async 
 
 test("a pending key from an older page keeps the scan going", async () => {
   const { MWG, requestedPages } = setup();
-  // Everything is processed except one activity on page 2 that was listed
-  // before and never uploaded.
+  const neverUploadedKey = keyOf(2, 1);
   const processed = processedSetFor([1, 2, 3, 4]);
-  processed.delete(keyOf(2, 1));
+  processed.delete(neverUploadedKey);
 
   const scan = await MWG.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
-    pendingKeys: [keyOf(2, 1)],
+    pendingKeys: [neverUploadedKey],
     allowEarlyStop: true
   });
 
@@ -109,7 +107,7 @@ test("a pending key from an older page keeps the scan going", async () => {
   );
   assert.equal(scan.stoppedEarly, true);
   assert.ok(
-    scan.activities.some((activity) => MWG.activityKey(activity) === keyOf(2, 1)),
+    scan.activities.some((activity) => MWG.activityKey(activity) === neverUploadedKey),
     "the pending activity is part of the result"
   );
 });

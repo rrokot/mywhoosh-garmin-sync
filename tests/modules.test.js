@@ -9,8 +9,6 @@ const { loadMwg, createChromeStub, EXTENSION_DIR } = require("./harness");
 
 const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/blocks.js", "background/strava.js", "background/service-worker.js"];
 
-// Every module pulls its dependencies out of the shared MWG namespace, where a
-// typo silently yields undefined instead of failing at load time.
 function destructuredNames(source) {
   const match = source.match(/const\s*\{([\s\S]*?)\}\s*=\s*MWG;/);
   if (!match) {
@@ -22,10 +20,8 @@ function destructuredNames(source) {
     .filter((entry) => entry !== "");
 }
 
-test("every name imported from MWG is actually exported", () => {
+test("every name imported from MWG is exported, as a typo would silently yield undefined", () => {
   const { MWG } = loadMwg();
-  // runtime.js is the only module loaded before the others in the harness;
-  // garmin.js, mywhoosh.js and blocks.js add their own exports on top.
   const exported = new Set(Object.keys(MWG));
   const missing = [];
 
@@ -109,9 +105,9 @@ test("the manifest matches the hosts the code talks to", () => {
     assert.ok(covered(url), `${url} is not covered by host_permissions`);
   }
 
-  // The presigned FIT links observed in the wild live in this bucket.
+  const presignedFitUrl = "https://mywhooshprod.s3.eu-west-1.amazonaws.com/ride/x.fit";
   assert.ok(
-    covered("https://mywhooshprod.s3.eu-west-1.amazonaws.com/ride/x.fit"),
+    covered(presignedFitUrl),
     "FIT download bucket is not covered by host_permissions"
   );
 });

@@ -4,6 +4,7 @@ Chrome extension only. Code: `browser-extension/`. Tests: `tests/`.
 
 ## Rules
 
+- Write self-documenting code: descriptive names and small functions, no comments.
 - Upload to Garmin through `connectapi`; process only activities not already marked as processed.
 - Mark an activity processed only after `uploaded` or `duplicate`, and persist `processedFitKeys` after each activity.
 - After `uploaded`, copy the source name to the Garmin activity; a failed rename never fails the upload. Leave names of `duplicate` activities alone.
