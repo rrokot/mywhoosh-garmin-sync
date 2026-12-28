@@ -1,18 +1,12 @@
-"use strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-
-const EXTENSION_DIR = path.join(__dirname, "..", "browser-extension");
-const MODULE_FILES = [
-  "vendor/crypto-js.min.js",
-  "background/runtime.js",
-  "background/garmin.js",
-  "background/mywhoosh.js",
-  "background/blocks.js",
-  "background/strava.js"
-];
+export const EXTENSION_DIR = path.join(import.meta.dirname, "..", "browser-extension");
+const BACKGROUND_DIR = path.join(EXTENSION_DIR, "background");
+const SERVICE_WORKER_FILE = "service-worker.js";
+const LIBRARY_FILES = readdirSync(BACKGROUND_DIR).filter((file) => file !== SERVICE_WORKER_FILE);
 
 function createStorageAreaStub(initial = {}) {
   const data = { ...initial };
@@ -21,14 +15,7 @@ function createStorageAreaStub(initial = {}) {
     if (keys === null || keys === undefined) {
       return { ...data };
     }
-    const list = Array.isArray(keys) ? keys : [keys];
-    const result = {};
-    for (const key of list) {
-      if (Object.hasOwn(data, key)) {
-        result[key] = data[key];
-      }
-    }
-    return result;
+    return Object.fromEntries([keys].flat().filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]));
   };
 
   return {
@@ -38,7 +25,7 @@ function createStorageAreaStub(initial = {}) {
       Object.assign(data, values);
     },
     remove: async (keys) => {
-      for (const key of Array.isArray(keys) ? keys : [keys]) {
+      for (const key of [keys].flat()) {
         delete data[key];
       }
     },
@@ -50,20 +37,18 @@ function createStorageAreaStub(initial = {}) {
   };
 }
 
-function createChromeStub(options = {}) {
-  const notifications = [];
+function createChromeStub({ storage = {}, version = "0.0.0-test" }) {
+  const messageListeners = [];
 
   return {
-    notifications,
-    storage: {
-      local: createStorageAreaStub(options.storage || {})
-    },
+    messageListeners,
+    notifications: { create: async (id) => id },
+    storage: { local: createStorageAreaStub(storage) },
     runtime: {
-      lastError: null,
       getURL: (file) => `chrome-extension://test/${file}`,
-      getManifest: () => ({ version: options.version || "0.0.0-test" })
+      getManifest: () => ({ version }),
+      onMessage: { addListener: (listener) => messageListeners.push(listener) }
     },
-    notificationsApi: null,
     tabs: {
       query: async () => [],
       create: async () => ({ id: 1 }),
@@ -71,8 +56,7 @@ function createChromeStub(options = {}) {
       get: async () => ({ id: 1, status: "complete" }),
       remove: async () => {},
       sendMessage: async () => ({ ok: true }),
-      onUpdated: { addListener() {}, removeListener() {} },
-      onRemoved: { addListener() {}, removeListener() {} }
+      onUpdated: { addListener() {}, removeListener() {} }
     },
     scripting: {
       executeScript: async () => []
@@ -80,46 +64,76 @@ function createChromeStub(options = {}) {
   };
 }
 
-function loadMwg(options = {}) {
-  const chromeStub = createChromeStub(options);
-  chromeStub.notifications = {
-    created: [],
-    async create(id, opts) {
-      chromeStub.notifications.created.push({ id, opts });
-      return id;
+function createModuleLoader(context) {
+  const modulesByUrl = new Map();
+
+  const getModule = (url) => {
+    if (!modulesByUrl.has(url)) {
+      const source = readFileSync(fileURLToPath(url), "utf8");
+      modulesByUrl.set(url, new vm.SourceTextModule(source, { context, identifier: url }));
     }
+    return modulesByUrl.get(url);
   };
 
-  const sandbox = {
-    MWG: {},
-    chrome: chromeStub,
+  const overrideExports = (original, overrides) =>
+    new vm.SyntheticModule(
+      Object.keys(original.namespace),
+      function setOverriddenExports() {
+        for (const [name, value] of Object.entries(original.namespace)) {
+          this.setExport(name, overrides[name] ?? value);
+        }
+      },
+      { context }
+    );
+
+  return async (file, overrides = null) => {
+    const module = getModule(pathToFileURL(path.join(BACKGROUND_DIR, file)).href);
+    if (module.status === "unlinked") {
+      await module.link((specifier, importer) => {
+        const imported = getModule(new URL(specifier, importer.identifier).href);
+        return overrides ? overrideExports(imported, overrides) : imported;
+      });
+    }
+    await module.evaluate();
+    return module.namespace;
+  };
+}
+
+export async function loadExtension({ fetch, storage, version, skipWaiting = false } = {}) {
+  const chrome = createChromeStub({ storage, version });
+  const context = vm.createContext({
+    chrome,
     console,
     crypto: globalThis.crypto,
-    fetch: options.fetch || (async () => {
+    fetch: fetch || (async () => {
       throw new Error("fetch is not stubbed in this test");
     }),
-    setTimeout,
+    setTimeout: skipWaiting ? (callback) => setTimeout(callback, 0) : setTimeout,
     clearTimeout,
     URL,
     URLSearchParams,
-    TextEncoder,
-    TextDecoder,
     Uint8Array,
-    FormData: globalThis.FormData,
-    Blob: globalThis.Blob
-  };
+    FormData,
+    Blob
+  });
+  const loadModule = createModuleLoader(context);
 
-  const context = vm.createContext(sandbox);
-  for (const file of MODULE_FILES) {
-    const source = fs.readFileSync(path.join(EXTENSION_DIR, file), "utf8");
-    vm.runInContext(source, context, { filename: file });
+  const extension = {};
+  for (const file of LIBRARY_FILES) {
+    Object.assign(extension, await loadModule(file));
   }
 
-  return { MWG: context.MWG, chrome: chromeStub, context };
+  return {
+    extension,
+    chrome,
+    context,
+    startServiceWorker: async (overrides = {}) => {
+      await loadModule(SERVICE_WORKER_FILE, overrides);
+      return chrome.messageListeners.at(-1);
+    }
+  };
 }
 
-function withoutVmPrototypes(value) {
+export function withoutVmPrototypes(value) {
   return JSON.parse(JSON.stringify(value));
 }
-
-module.exports = { loadMwg, createChromeStub, createStorageAreaStub, withoutVmPrototypes, EXTENSION_DIR };

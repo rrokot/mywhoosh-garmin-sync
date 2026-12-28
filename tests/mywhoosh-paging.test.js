@@ -1,8 +1,6 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { loadMwg } = require("./harness");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadExtension } from "./harness.js";
 
 const TOTAL_PAGES = 4;
 
@@ -14,9 +12,9 @@ function keyOf(page, slot) {
   return `activity:${page}${slot}`;
 }
 
-function setup() {
+async function setup() {
   const requestedPages = [];
-  const loaded = loadMwg({
+  const loaded = await loadExtension({
     fetch: async (_url, init) => {
       const page = requestedPages.length + 1;
       requestedPages.push(page);
@@ -32,7 +30,7 @@ function setup() {
     }
   });
 
-  return { MWG: loaded.MWG, requestedPages };
+  return { extension: loaded.extension, requestedPages };
 }
 
 function processedSetFor(pages) {
@@ -45,9 +43,9 @@ function processedSetFor(pages) {
 }
 
 test("a full scan is made when nothing is processed yet", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: () => false,
     pendingKeys: [],
     allowEarlyStop: true
@@ -60,10 +58,10 @@ test("a full scan is made when nothing is processed yet", async () => {
 });
 
 test("paging stops after the first fully processed page", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
   const processed = processedSetFor([1, 2, 3, 4]);
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
     pendingKeys: [],
     allowEarlyStop: true
@@ -75,10 +73,10 @@ test("paging stops after the first fully processed page", async () => {
 });
 
 test("paging continues past processed pages while new activities appear", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
   const processed = processedSetFor([2, 3, 4]);
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
     pendingKeys: [],
     allowEarlyStop: true
@@ -89,12 +87,12 @@ test("paging continues past processed pages while new activities appear", async 
 });
 
 test("a pending key from an older page keeps the scan going", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
   const neverUploadedKey = keyOf(2, 1);
   const processed = processedSetFor([1, 2, 3, 4]);
   processed.delete(neverUploadedKey);
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
     pendingKeys: [neverUploadedKey],
     allowEarlyStop: true
@@ -107,16 +105,16 @@ test("a pending key from an older page keeps the scan going", async () => {
   );
   assert.equal(scan.stoppedEarly, true);
   assert.ok(
-    scan.activities.some((activity) => MWG.activityKey(activity) === neverUploadedKey),
+    scan.activities.some((activity) => extension.activityKey(activity) === neverUploadedKey),
     "the pending activity is part of the result"
   );
 });
 
 test("early stop is disabled until the pending set is known", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
   const processed = processedSetFor([1, 2, 3, 4]);
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
     pendingKeys: [],
     allowEarlyStop: false
@@ -128,10 +126,10 @@ test("early stop is disabled until the pending set is known", async () => {
 });
 
 test("the last page never counts as an early stop", async () => {
-  const { MWG, requestedPages } = setup();
+  const { extension, requestedPages } = await setup();
   const processed = processedSetFor([4]);
 
-  const scan = await MWG.fetchAllMyWhooshActivities("token", {
+  const scan = await extension.fetchAllMyWhooshActivities("token", {
     isProcessed: (key) => processed.has(key),
     pendingKeys: [],
     allowEarlyStop: true

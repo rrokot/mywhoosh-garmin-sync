@@ -1,8 +1,6 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { loadMwg, withoutVmPrototypes } = require("./harness");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadExtension, withoutVmPrototypes } from "./harness.js";
 
 const ACTIVITY_URL = "https://connectapi.garmin.com/activity-service/activity";
 const IMPORT = {
@@ -26,9 +24,10 @@ function response(status, body = null) {
   };
 }
 
-function loadWithGarmin({ importStatuses = [], renameStatus = 204 } = {}) {
+async function loadWithGarmin({ importStatuses = [], renameStatus = 204 } = {}) {
   const requests = [];
-  const loaded = loadMwg({
+  const { extension } = await loadExtension({
+    skipWaiting: true,
     fetch: async (url, init = {}) => {
       requests.push({ url, method: init.method || "GET", headers: init.headers, body: init.body });
       if (url.startsWith("https://files.test/")) {
@@ -46,18 +45,16 @@ function loadWithGarmin({ importStatuses = [], renameStatus = 204 } = {}) {
       });
     }
   });
-  loaded.context.setTimeout = (fn) => setTimeout(fn, 0);
-  loaded.MWG.garminState.garminApiAuthHeaderCache = "Bearer test";
-  loaded.MWG.garminState.garminApiAuthHeaderCapturedAt = Date.now();
-  return { MWG: loaded.MWG, requests };
+  extension.setGarminApiAuthorizationHeader("Bearer test");
+  return { extension, requests };
 }
 
 test("an uploaded activity gets its name once Garmin finishes the import", async () => {
-  const { MWG, requests } = loadWithGarmin({ importStatuses: [202, 404, 201] });
+  const { extension, requests } = await loadWithGarmin({ importStatuses: [202, 404, 201] });
 
-  const upload = await MWG.uploadOne("https://files.test/a.fit", 1, { filename: "a.fit" });
+  const upload = await extension.uploadOne("https://files.test/a.fit", 1, { filename: "a.fit" });
   assert.equal(upload.status, "uploaded");
-  await MWG.nameUploadedActivity(upload.importResult, "Порог 250 Вт, 3×5");
+  await extension.nameUploadedActivity(upload.importResult, "Порог 250 Вт, 3×5");
 
   const afterUpload = requests.slice(2);
   assert.deepEqual(
@@ -72,22 +69,22 @@ test("an uploaded activity gets its name once Garmin finishes the import", async
 });
 
 test("an activity id in the upload response is used without polling", async () => {
-  const { MWG, requests } = loadWithGarmin();
+  const { extension, requests } = await loadWithGarmin();
 
-  await MWG.nameUploadedActivity({ ...IMPORT, successes: [{ internalId: 7 }] }, "Ride");
+  await extension.nameUploadedActivity({ ...IMPORT, successes: [{ internalId: 7 }] }, "Ride");
 
   assert.deepEqual(requests.map((request) => request.url), [`${ACTIVITY_URL}/7`]);
 });
 
 test("a stuck import, a rejected status and a rejected rename are reported", async () => {
-  await assert.rejects(loadWithGarmin().MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"), /in time/);
+  await assert.rejects((await loadWithGarmin()).extension.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"), /in time/);
   await assert.rejects(
-    loadWithGarmin({ importStatuses: [500] }).MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
+    (await loadWithGarmin({ importStatuses: [500] })).extension.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
     /import status failed: HTTP 500/
   );
   await assert.rejects(
-    loadWithGarmin({ importStatuses: [201], renameStatus: 403 }).MWG.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
+    (await loadWithGarmin({ importStatuses: [201], renameStatus: 403 })).extension.nameUploadedActivity(withoutVmPrototypes(IMPORT), "Ride"),
     /rename failed: HTTP 403/
   );
-  await assert.rejects(loadWithGarmin().MWG.nameUploadedActivity(null, "Ride"), /no import id/);
+  await assert.rejects((await loadWithGarmin()).extension.nameUploadedActivity(null, "Ride"), /no import id/);
 });

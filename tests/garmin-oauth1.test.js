@@ -1,11 +1,9 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import nodeCrypto from "node:crypto";
+import { loadExtension } from "./harness.js";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const nodeCrypto = require("node:crypto");
-const { loadMwg } = require("./harness");
-
-const { MWG } = loadMwg();
+const { extension } = await loadExtension();
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const TIMESTAMP = 1700000000;
@@ -50,7 +48,7 @@ function signIndependentlyPerRfc5849({ method, url, consumerSecret, tokenSecret 
 
 test("OAuth1 header signs a GET with query parameters", () => {
   const url = "https://connectapi.garmin.com/oauth-service/oauth/preauthorized?ticket=ST-1&accepts-mfa-tokens=true";
-  const header = MWG.buildGarminOAuth1AuthorizationHeader({
+  const header = extension.buildGarminOAuth1AuthorizationHeader({
     method: "GET",
     url,
     consumerKey: "consumer-key",
@@ -86,7 +84,7 @@ test("OAuth1 header signs a GET with query parameters", () => {
 
 test("OAuth1 header signs a POST exchange with token and body params", () => {
   const url = "https://connectapi.garmin.com/oauth-service/oauth/exchange/user/2.0";
-  const header = MWG.buildGarminOAuth1AuthorizationHeader({
+  const header = extension.buildGarminOAuth1AuthorizationHeader({
     method: "POST",
     url,
     consumerKey: "consumer-key",
@@ -122,7 +120,7 @@ test("OAuth1 header signs a POST exchange with token and body params", () => {
 
 test("OAuth1 header skips empty body params", () => {
   const url = "https://connectapi.garmin.com/oauth-service/oauth/exchange/user/2.0";
-  const withEmpty = MWG.buildGarminOAuth1AuthorizationHeader({
+  const withEmpty = extension.buildGarminOAuth1AuthorizationHeader({
     method: "POST",
     url,
     consumerKey: "k",
@@ -133,7 +131,7 @@ test("OAuth1 header skips empty body params", () => {
     nonce: NONCE,
     timestamp: TIMESTAMP
   });
-  const withoutAny = MWG.buildGarminOAuth1AuthorizationHeader({
+  const withoutAny = extension.buildGarminOAuth1AuthorizationHeader({
     method: "POST",
     url,
     consumerKey: "k",
@@ -148,14 +146,14 @@ test("OAuth1 header skips empty body params", () => {
 });
 
 test("encodeRfc3986 escapes the characters encodeURIComponent leaves alone", () => {
-  assert.equal(MWG.encodeRfc3986("a!b'c(d)e*f"), "a%21b%27c%28d%29e%2Af");
-  assert.equal(MWG.encodeRfc3986("a b+c/d"), "a%20b%2Bc%2Fd");
-  assert.equal(MWG.encodeRfc3986("-._~"), "-._~", "unreserved characters stay literal");
+  assert.equal(extension.encodeRfc3986("a!b'c(d)e*f"), "a%21b%27c%28d%29e%2Af");
+  assert.equal(extension.encodeRfc3986("a b+c/d"), "a%20b%2Bc%2Fd");
+  assert.equal(extension.encodeRfc3986("-._~"), "-._~", "unreserved characters stay literal");
 });
 
 test("OAuth1 header rejects an incomplete config", () => {
   assert.throws(
-    () => MWG.buildGarminOAuth1AuthorizationHeader({ method: "GET", url: "https://x.test/" }),
+    () => extension.buildGarminOAuth1AuthorizationHeader({ method: "GET", url: "https://x.test/" }),
     /OAuth1 header config is incomplete/
   );
 });

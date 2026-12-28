@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "MyWhoosh to Garmin Uploader",
-  "version": "0.5.0",
+  "name": "MyWhoosh and Blocks to Garmin",
+  "version": "0.6.0",
   "minimum_chrome_version": "140",
   "description": "Upload MyWhoosh and Blocks FIT activities to Garmin Connect using your current Chrome session.",
   "icons": {
@@ -27,7 +27,8 @@
     "https://www.strava.com/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background/service-worker.js",
+    "type": "module"
   },
   "action": {
     "default_title": "MyWhoosh / Blocks -> Garmin",

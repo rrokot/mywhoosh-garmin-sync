@@ -1,10 +1,8 @@
-"use strict";
-
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const test = require("node:test");
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import test from "node:test";
 
 function loadPopup(storage = {}) {
   const elements = new Map();
@@ -25,7 +23,7 @@ function loadPopup(storage = {}) {
     window: { addEventListener() {} },
     URL, setTimeout, clearTimeout
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../browser-extension/popup/popup.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(import.meta.dirname, "../browser-extension/popup/popup.js"), "utf8"), context);
   return { view: (data) => context.buildViewModel(data), elements, context };
 }
 

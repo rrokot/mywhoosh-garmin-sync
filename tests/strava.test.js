@@ -1,8 +1,6 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { loadMwg, withoutVmPrototypes } = require("./harness");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadExtension, withoutVmPrototypes } from "./harness.js";
 
 const LIST_URL = "https://www.strava.com/athlete/training_activities";
 const RIDE = { id: "r1", name: "Порог 3×5", startLocal: "2026-12-26T17:22:31.000Z" };
@@ -30,7 +28,7 @@ function editFormStub() {
   };
 }
 
-function loadWithStrava({
+async function loadWithStrava({
   pages = [[]],
   listStatus = 200,
   saveStatus = 200,
@@ -41,7 +39,7 @@ function loadWithStrava({
   const saved = [];
   const openedTabs = [];
   const closedTabs = [];
-  const { MWG, chrome, context } = loadMwg({
+  const { extension, chrome, context } = await loadExtension({
     storage,
     fetch: async (url, init = {}) => {
       if (init.method === "PUT") {
@@ -74,20 +72,20 @@ function loadWithStrava({
   chrome.tabs.create = async (props) => { openedTabs.push(withoutVmPrototypes(props)); return { id: 7 }; };
   chrome.tabs.remove = async (id) => { closedTabs.push(id); };
   chrome.scripting.executeScript = async ({ func, args }) => [{ result: await func(...args) }];
-  return { MWG, chrome, listed, saved, openedTabs, closedTabs };
+  return { extension, chrome, listed, saved, openedTabs, closedTabs };
 }
 
 test("a ride that came through Garmin gets its source name, tags and the indoor mark stay", async () => {
-  const strava = loadWithStrava({
+  const strava = await loadWithStrava({
     pages: [[
       stravaActivity({ id: 101, name: "Morning Run", start_date_local_raw: RIDE_START + 1 }),
       stravaActivity(),
       stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY_SECONDS })
     ]]
   });
-  await strava.MWG.queueRideForStravaNaming(RIDE);
+  await strava.extension.queueRideForStravaNaming(RIDE);
 
-  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
+  assert.equal((await strava.extension.nameQueuedRidesInStrava()).stillUnnamed, 0);
 
   assert.equal(strava.saved.length, 1);
   assert.equal(strava.saved[0].url, `${LIST_URL}/100`);
@@ -100,74 +98,74 @@ test("a ride that came through Garmin gets its source name, tags and the indoor 
   assert.deepEqual(strava.listed, [{ page: 1, credentials: "include" }]);
   assert.deepEqual(strava.openedTabs, [{ url: "https://www.strava.com/athlete/training", active: false }]);
   assert.deepEqual(strava.closedTabs, [7]);
-  assert.deepEqual(withoutVmPrototypes(await strava.MWG.getStravaNamingQueue()), []);
+  assert.deepEqual(withoutVmPrototypes(await strava.extension.getStravaNamingQueue()), []);
 });
 
 test("a copy sent by Blocks itself is left alone together with its duplicate", async () => {
-  const strava = loadWithStrava({
+  const strava = await loadWithStrava({
     pages: [[stravaActivity(), stravaActivity({ id: 102, name: "Порог 3×5 · via BLOCKS" })]]
   });
-  await strava.MWG.queueRideForStravaNaming(RIDE);
+  await strava.extension.queueRideForStravaNaming(RIDE);
 
-  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
+  assert.equal((await strava.extension.nameQueuedRidesInStrava()).stillUnnamed, 0);
   assert.deepEqual(strava.saved, []);
   assert.deepEqual(strava.openedTabs, []);
 });
 
 test("a ride that has not arrived stays queued, and older pages are read until its date", async () => {
-  const strava = loadWithStrava({
+  const strava = await loadWithStrava({
     pages: [
       [stravaActivity({ id: 103, start_date_local_raw: RIDE_START + DAY_SECONDS })],
       [stravaActivity({ id: 99, start_date_local_raw: RIDE_START - DAY_SECONDS })],
       [stravaActivity({ id: 98, start_date_local_raw: RIDE_START - 2 * DAY_SECONDS })]
     ]
   });
-  await strava.MWG.queueRideForStravaNaming(RIDE);
+  await strava.extension.queueRideForStravaNaming(RIDE);
 
-  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 1);
+  assert.equal((await strava.extension.nameQueuedRidesInStrava()).stillUnnamed, 1);
   assert.deepEqual(strava.listed.map((request) => request.page), [1, 2]);
   assert.deepEqual(strava.saved, []);
-  assert.equal((await strava.MWG.getStravaNamingQueue()).length, 1);
+  assert.equal((await strava.extension.getStravaNamingQueue()).length, 1);
 });
 
 test("a rejected rename keeps the ride queued and closes the tab", async () => {
-  const strava = loadWithStrava({ pages: [[stravaActivity()]], saveStatus: 422 });
-  await strava.MWG.queueRideForStravaNaming(RIDE);
+  const strava = await loadWithStrava({ pages: [[stravaActivity()]], saveStatus: 422 });
+  await strava.extension.queueRideForStravaNaming(RIDE);
 
-  await assert.rejects(strava.MWG.nameQueuedRidesInStrava(), /Strava rename failed: HTTP 422/);
-  assert.equal((await strava.MWG.getStravaNamingQueue()).length, 1);
+  await assert.rejects(strava.extension.nameQueuedRidesInStrava(), /Strava rename failed: HTTP 422/);
+  assert.equal((await strava.extension.getStravaNamingQueue()).length, 1);
   assert.deepEqual(strava.closedTabs, [7]);
 });
 
 test("nothing is saved when the Strava edit form is missing, as that would drop tags", async () => {
-  const strava = loadWithStrava({ pages: [[stravaActivity()]], hasEditForm: false });
-  await strava.MWG.queueRideForStravaNaming(RIDE);
+  const strava = await loadWithStrava({ pages: [[stravaActivity()]], hasEditForm: false });
+  await strava.extension.queueRideForStravaNaming(RIDE);
 
-  await assert.rejects(strava.MWG.nameQueuedRidesInStrava(), /edit form not found/);
+  await assert.rejects(strava.extension.nameQueuedRidesInStrava(), /edit form not found/);
   assert.deepEqual(strava.saved, []);
 });
 
 test("signed out of Strava: ignored if it was never used here, reported otherwise", async () => {
-  const unused = loadWithStrava({ listStatus: 401 });
-  await unused.MWG.queueRideForStravaNaming(RIDE);
-  assert.equal((await unused.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
-  assert.deepEqual(withoutVmPrototypes(await unused.MWG.getStravaNamingQueue()), []);
+  const unused = await loadWithStrava({ listStatus: 401 });
+  await unused.extension.queueRideForStravaNaming(RIDE);
+  assert.equal((await unused.extension.nameQueuedRidesInStrava()).stillUnnamed, 0);
+  assert.deepEqual(withoutVmPrototypes(await unused.extension.getStravaNamingQueue()), []);
 
-  const expired = loadWithStrava({ listStatus: 401, storage: { stravaSessionSeen: true } });
-  await expired.MWG.queueRideForStravaNaming(RIDE);
-  await assert.rejects(expired.MWG.nameQueuedRidesInStrava(), /HTTP 401/);
-  assert.equal((await expired.MWG.getStravaNamingQueue()).length, 1);
+  const expired = await loadWithStrava({ listStatus: 401, storage: { stravaSessionSeen: true } });
+  await expired.extension.queueRideForStravaNaming(RIDE);
+  await assert.rejects(expired.extension.nameQueuedRidesInStrava(), /HTTP 401/);
+  assert.equal((await expired.extension.getStravaNamingQueue()).length, 1);
 });
 
 test("nothing is requested without queued rides; nameless and week-old rides are not queued", async () => {
-  const strava = loadWithStrava({
+  const strava = await loadWithStrava({
     storage: {
       stravaNamingQueue: [{ id: "old", name: "Old", localStartSeconds: 1, queuedAt: Date.now() - 8 * DAY_SECONDS * 1000 }]
     }
   });
-  await strava.MWG.queueRideForStravaNaming({ ...RIDE, name: " " });
-  await strava.MWG.queueRideForStravaNaming({ ...RIDE, startLocal: "" });
+  await strava.extension.queueRideForStravaNaming({ ...RIDE, name: " " });
+  await strava.extension.queueRideForStravaNaming({ ...RIDE, startLocal: "" });
 
-  assert.equal((await strava.MWG.nameQueuedRidesInStrava()).stillUnnamed, 0);
+  assert.equal((await strava.extension.nameQueuedRidesInStrava()).stillUnnamed, 0);
   assert.deepEqual(strava.listed, []);
 });

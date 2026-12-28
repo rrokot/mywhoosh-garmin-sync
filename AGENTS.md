@@ -5,6 +5,7 @@ Chrome extension only. Code: `browser-extension/`. Tests: `tests/`.
 ## Rules
 
 - Write self-documenting code: descriptive names and small functions, no comments.
+- Background code is ES modules in `browser-extension/background/`, entry `service-worker.js`: import what you use, export only what other modules or tests need. Sign-in tabs go through `signInThroughTab`.
 - Upload to Garmin through `connectapi`; process only activities not already marked as processed.
 - Mark an activity processed only after `uploaded` or `duplicate`, and persist `processedFitKeys` after each activity.
 - After `uploaded`, copy the source name to the Garmin activity; a failed rename never fails the upload. Leave names of `duplicate` activities alone.
@@ -18,6 +19,6 @@ Chrome extension only. Code: `browser-extension/`. Tests: `tests/`.
 
 ## Validation
 
-Run `npm run verify` before finishing. Bump `browser-extension/manifest.json` when extension behavior changes.
+Run `npm run verify` before finishing (Node 26+); GitHub Actions runs it on every push. Bump `browser-extension/manifest.json` when extension behavior changes.
 
 For runtime checks, reload in `chrome://extensions`, start an upload and complete any requested login. Read diagnostics with `tools/tail_extension_logs.ps1` (`-ErrorsOnly` filters errors).

@@ -1,11 +1,6 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { loadMwg, withoutVmPrototypes, EXTENSION_DIR } = require("./harness");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadExtension, withoutVmPrototypes } from "./harness.js";
 
 const TODAY = new Date(2026, 11, 27, 9, 0, 0);
 
@@ -76,9 +71,9 @@ function blocksServer({
 
 test("only rides from the Blocks player are selected", async () => {
   const server = blocksServer();
-  const { MWG } = loadMwg({ fetch: server.fetch });
+  const { extension } = await loadExtension({ fetch: server.fetch });
 
-  const scan = await MWG.fetchNewBlocksRides({ today: TODAY });
+  const scan = await extension.fetchNewBlocksRides({ today: TODAY });
 
   assert.deepEqual(withoutVmPrototypes(scan.rides), [
     { id: "player", day: "2026-12-26", name: "Порог 3×5 · via BLOCKS", startLocal: "2026-12-26T17:22:31.000Z" },
@@ -90,9 +85,9 @@ test("only rides from the Blocks player are selected", async () => {
 
 test("processed rides are not looked up again", async () => {
   const server = blocksServer();
-  const { MWG } = loadMwg({ fetch: server.fetch });
+  const { extension } = await loadExtension({ fetch: server.fetch });
 
-  const scan = await MWG.fetchNewBlocksRides({
+  const scan = await extension.fetchNewBlocksRides({
     today: TODAY,
     isProcessed: (key) => key === "blocks:player"
   });
@@ -103,25 +98,25 @@ test("processed rides are not looked up again", async () => {
 });
 
 test("a ride that disappeared is skipped, any other API failure stops the sync", async () => {
-  const gone = loadMwg({ fetch: blocksServer({ detailStatus: { player: 404 } }).fetch });
-  const scan = await gone.MWG.fetchNewBlocksRides({ today: TODAY });
+  const gone = await loadExtension({ fetch: blocksServer({ detailStatus: { player: 404 } }).fetch });
+  const scan = await gone.extension.fetchNewBlocksRides({ today: TODAY });
   assert.deepEqual(withoutVmPrototypes(scan.rides).map((ride) => ride.id), ["player2"]);
 
-  const broken = loadMwg({ fetch: blocksServer({ detailStatus: { player: 500 } }).fetch });
-  await assert.rejects(broken.MWG.fetchNewBlocksRides({ today: TODAY }), /HTTP 500/);
+  const broken = await loadExtension({ fetch: blocksServer({ detailStatus: { player: 500 } }).fetch });
+  await assert.rejects(broken.extension.fetchNewBlocksRides({ today: TODAY }), /HTTP 500/);
 });
 
 test("signed-out is told apart from a broken API by identity, as the activity list answers 200 when signed out", async () => {
-  const signedOut = loadMwg({ fetch: blocksServer({ signedIn: () => false }).fetch });
-  assert.equal(await signedOut.MWG.isBlocksSignedIn(), false);
+  const signedOut = await loadExtension({ fetch: blocksServer({ signedIn: () => false }).fetch });
+  assert.equal(await signedOut.extension.isBlocksSignedIn(), false);
 
-  const broken = loadMwg({ fetch: async () => jsonResponse({}, 503) });
-  await assert.rejects(broken.MWG.isBlocksSignedIn(), /HTTP 503/);
+  const broken = await loadExtension({ fetch: async () => jsonResponse({}, 503) });
+  await assert.rejects(broken.extension.isBlocksSignedIn(), /HTTP 503/);
 });
 
-test("the FIT url carries the timezone offset of the ride day", () => {
-  const { MWG } = loadMwg();
-  const url = new URL(MWG.buildBlocksFitUrl({ id: "player", day: "2026-12-26" }));
+test("the FIT url carries the timezone offset of the ride day", async () => {
+  const { extension } = await loadExtension();
+  const url = new URL(extension.buildBlocksFitUrl({ id: "player", day: "2026-12-26" }));
 
   assert.equal(url.searchParams.get("activity"), "player");
   assert.equal(
@@ -136,44 +131,39 @@ async function runBlocksSync({
   uploadStatus = () => "uploaded",
   nameActivity = async () => 1
 }) {
-  const loaded = loadMwg({ fetch: server.fetch, storage: { syncStateVersion: 2, ...storage } });
-  const { MWG, chrome, context } = loaded;
+  const { chrome, startServiceWorker } = await loadExtension({
+    fetch: server.fetch,
+    storage: { syncStateVersion: 2, ...storage },
+    skipWaiting: true
+  });
   const openedTabs = [];
   const closedTabs = [];
   const uploads = [];
   const named = [];
   const stravaRenames = [];
-  let onMessage = null;
 
   chrome.scripting.executeScript = async ({ args: [url, activity] }) => {
     stravaRenames.push([url.split("/").pop(), activity.name]);
     return [{ result: { saved: true } }];
   };
-  chrome.runtime.onMessage = { addListener: (fn) => { onMessage = fn; } };
   chrome.tabs.create = async (props) => { openedTabs.push(props.url); return { id: 7 }; };
   chrome.tabs.remove = async (id) => { closedTabs.push(id); };
-  MWG.wait = async () => {};
-  MWG.uploadOne = async (url, index, options) => {
-    uploads.push({ url: new URL(url), options: withoutVmPrototypes(options) });
-    const status = uploadStatus(new URL(url).searchParams.get("activity"));
-    if (status === "failed") {
-      throw new Error("Garmin upload failed");
-    }
-    return { status, detail: "HTTP 200", filename: options.filename, importResult: { for: options.filename } };
-  };
-  MWG.nameUploadedActivity = async (importResult, name) => {
-    named.push([importResult.for, name]);
-    return await nameActivity(name);
-  };
-  const fetchRidesUpTo = MWG.fetchNewBlocksRides;
-  const todayWithinRideLookback = TODAY;
-  MWG.fetchNewBlocksRides = (options) => fetchRidesUpTo({ ...options, today: todayWithinRideLookback });
 
-  vm.runInContext(
-    fs.readFileSync(path.join(EXTENSION_DIR, "background/service-worker.js"), "utf8"),
-    context
-  );
-  onMessage({ type: "START_SYNC", source: "blocks" }, null, () => {});
+  const sendMessage = await startServiceWorker({
+    uploadOne: async (url, index, options) => {
+      uploads.push({ url: new URL(url), options: withoutVmPrototypes(options) });
+      const status = uploadStatus(new URL(url).searchParams.get("activity"));
+      if (status === "failed") {
+        throw new Error("Garmin upload failed");
+      }
+      return { status, detail: "HTTP 200", filename: options.filename, importResult: { for: options.filename } };
+    },
+    nameUploadedActivity: async (importResult, name) => {
+      named.push([importResult.for, name]);
+      return await nameActivity(name);
+    }
+  });
+  sendMessage({ type: "START_SYNC", source: "blocks" }, null, () => {});
 
   const state = chrome.storage.local.data;
   for (let i = 0; i < 200 && !["finished", "error"].includes(state.syncStatus); i += 1) {
@@ -265,7 +255,7 @@ test("a signed-out Blocks run opens the login tab and resumes by itself", async 
 
 test("the FIT download sends cookies at once and keeps the ASCII filename", async () => {
   const requests = [];
-  const { MWG } = loadMwg({
+  const { extension } = await loadExtension({
     fetch: async (url, init) => {
       requests.push({ host: new URL(url).host, credentials: init.credentials });
       return fitResponse(401);
@@ -273,7 +263,7 @@ test("the FIT download sends cookies at once and keeps the ASCII filename", asyn
   });
 
   await assert.rejects(
-    MWG.uploadOne("https://blocks.zone/api/ride/fit?activity=a", 1, {
+    extension.uploadOne("https://blocks.zone/api/ride/fit?activity=a", 1, {
       credentials: "include",
       filename: "blocks_a.fit"
     }),

@@ -1,21 +1,19 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { loadMwg } = require("./harness");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { loadExtension } from "./harness.js";
 
 function linesIn(chrome) {
   return chrome.storage.local.data.syncLogLines || [];
 }
 
 test("log lines are flushed to storage, but not on every call", async () => {
-  const { MWG, chrome } = loadMwg();
+  const { extension, chrome } = await loadExtension();
 
-  await MWG.appendLog("info", "first");
-  await MWG.appendLog("info", "second");
+  await extension.appendLog("info", "first");
+  await extension.appendLog("info", "second");
   assert.deepEqual(linesIn(chrome), [], "info entries are debounced");
 
-  await MWG.flushLogs();
+  await extension.flushLogs();
   const lines = linesIn(chrome);
   assert.equal(lines.length, 2);
   assert.match(lines[0], /^MWGLOG \S+ \[info\] first$/);
@@ -23,9 +21,9 @@ test("log lines are flushed to storage, but not on every call", async () => {
 });
 
 test("error entries are flushed immediately", async () => {
-  const { MWG, chrome } = loadMwg();
+  const { extension, chrome } = await loadExtension();
 
-  await MWG.appendLog("error", "boom", { detail: "x" });
+  await extension.appendLog("error", "boom", { detail: "x" });
   const lines = linesIn(chrome);
 
   assert.equal(lines.length, 1);
@@ -33,24 +31,24 @@ test("error entries are flushed immediately", async () => {
 });
 
 test("the legacy syncLogs buffer is dropped instead of rewritten", async () => {
-  const { MWG, chrome } = loadMwg({ storage: { syncLogs: [{ message: "old" }] } });
+  const { extension, chrome } = await loadExtension({ storage: { syncLogs: [{ message: "old" }] } });
 
-  await MWG.appendLog("info", "new entry");
-  await MWG.flushLogs();
+  await extension.appendLog("info", "new entry");
+  await extension.flushLogs();
 
   assert.equal(chrome.storage.local.data.syncLogs, undefined);
   assert.equal(linesIn(chrome).length, 1);
 });
 
 test("concurrent first writes do not lose entries to the initial load", async () => {
-  const { MWG, chrome } = loadMwg({ storage: { syncLogLines: ["MWGLOG old line"] } });
+  const { extension, chrome } = await loadExtension({ storage: { syncLogLines: ["MWGLOG old line"] } });
 
   await Promise.all([
-    MWG.appendLog("info", "a"),
-    MWG.appendLog("info", "b"),
-    MWG.appendLog("info", "c")
+    extension.appendLog("info", "a"),
+    extension.appendLog("info", "b"),
+    extension.appendLog("info", "c")
   ]);
-  await MWG.flushLogs();
+  await extension.flushLogs();
 
   const lines = linesIn(chrome);
   assert.equal(lines.length, 4, "the stored line plus all three new ones");
@@ -65,10 +63,10 @@ test("concurrent first writes do not lose entries to the initial load", async ()
 
 test("the line buffer is capped", async () => {
   const existing = Array.from({ length: 1200 }, (_, i) => `MWGLOG line ${i}`);
-  const { MWG, chrome } = loadMwg({ storage: { syncLogLines: existing } });
+  const { extension, chrome } = await loadExtension({ storage: { syncLogLines: existing } });
 
-  await MWG.appendLog("info", "newest");
-  await MWG.flushLogs();
+  await extension.appendLog("info", "newest");
+  await extension.flushLogs();
 
   const lines = linesIn(chrome);
   assert.equal(lines.length, 1200);
@@ -77,10 +75,10 @@ test("the line buffer is capped", async () => {
 });
 
 test("long payloads are truncated in the flat line", async () => {
-  const { MWG, chrome } = loadMwg();
+  const { extension, chrome } = await loadExtension();
 
-  await MWG.appendLog("info", "big", { blob: "x".repeat(2000) });
-  await MWG.flushLogs();
+  await extension.appendLog("info", "big", { blob: "x".repeat(2000) });
+  await extension.flushLogs();
 
   const line = linesIn(chrome)[0];
   assert.ok(line.length < 900, `line was ${line.length} chars`);

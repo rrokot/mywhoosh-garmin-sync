@@ -1,81 +1,22 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { loadExtension, EXTENSION_DIR } from "./harness.js";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { loadMwg, createChromeStub, EXTENSION_DIR } = require("./harness");
+const manifest = JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, "manifest.json"), "utf8"));
 
-const MODULES = ["background/runtime.js", "background/garmin.js", "background/mywhoosh.js", "background/blocks.js", "background/strava.js", "background/service-worker.js"];
+test("the service worker loads as a module and registers one message listener", async () => {
+  assert.equal(manifest.background.type, "module");
+  assert.ok(fs.existsSync(path.join(EXTENSION_DIR, manifest.background.service_worker)));
 
-function destructuredNames(source) {
-  const match = source.match(/const\s*\{([\s\S]*?)\}\s*=\s*MWG;/);
-  if (!match) {
-    return [];
-  }
-  return match[1]
-    .split(",")
-    .map((entry) => entry.split(":")[0].trim())
-    .filter((entry) => entry !== "");
-}
-
-test("every name imported from MWG is exported, as a typo would silently yield undefined", () => {
-  const { MWG } = loadMwg();
-  const exported = new Set(Object.keys(MWG));
-  const missing = [];
-
-  for (const file of MODULES) {
-    const source = fs.readFileSync(path.join(EXTENSION_DIR, file), "utf8");
-    for (const name of destructuredNames(source)) {
-      if (!exported.has(name)) {
-        missing.push(`${file}: ${name}`);
-      }
-    }
-  }
-
-  assert.deepEqual(missing, [], "unresolved MWG imports");
+  const { chrome, startServiceWorker } = await loadExtension();
+  await startServiceWorker();
+  assert.equal(chrome.messageListeners.length, 1);
 });
 
-test("the service worker registers its listeners and no longer uses action.onClicked", () => {
-  const messageListeners = [];
-  const chromeStub = createChromeStub();
-  chromeStub.notifications = { create() {} };
-  chromeStub.runtime.onMessage = {
-    addListener: (fn) => messageListeners.push(fn)
-  };
-  chromeStub.action = {
-    onClicked: {
-      addListener: () => {
-        throw new Error("action.onClicked never fires while a default_popup is set");
-      }
-    }
-  };
-
-  const sandbox = {
-    MWG: {},
-    chrome: chromeStub,
-    console,
-    crypto: globalThis.crypto,
-    fetch: async () => {
-      throw new Error("no network in this test");
-    },
-    setTimeout,
-    clearTimeout,
-    URL,
-    URLSearchParams
-  };
-  const context = vm.createContext(sandbox);
-  for (const file of ["vendor/crypto-js.min.js", ...MODULES]) {
-    vm.runInContext(fs.readFileSync(path.join(EXTENSION_DIR, file), "utf8"), context, { filename: file });
-  }
-
-  assert.equal(messageListeners.length, 1, "one runtime.onMessage listener");
-});
-
-test("the manifest matches the hosts the code talks to", () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, "manifest.json"), "utf8"));
-  const { MWG } = loadMwg();
+test("the manifest matches the hosts the code talks to", async () => {
+  const { extension } = await loadExtension();
 
   assert.ok(!manifest.host_permissions.includes("<all_urls>"), "no blanket host permission");
 
@@ -89,18 +30,18 @@ test("the manifest matches the hosts the code talks to", () => {
   };
 
   for (const url of [
-    MWG.MYWHOOSH_ACTIVITIES_URL,
-    MWG.MYWHOOSH_DOWNLOAD_URL,
-    MWG.MYWHOOSH_APP_ENTRY_URL,
-    MWG.BLOCKS_APP_ENTRY_URL,
-    MWG.BLOCKS_IDENTITY_URL,
-    MWG.BLOCKS_ACTIVITIES_URL,
-    MWG.BLOCKS_FIT_URL,
-    MWG.STRAVA_ACTIVITIES_URL,
-    MWG.STRAVA_TRAINING_URL,
-    MWG.GARMIN_CONNECTAPI_UPLOAD_URL,
-    MWG.GARMIN_SSO_SIGNIN_URL,
-    MWG.GARMIN_OAUTH_CONSUMER_URL
+    extension.MYWHOOSH_ACTIVITIES_URL,
+    extension.MYWHOOSH_DOWNLOAD_URL,
+    extension.MYWHOOSH_APP_ENTRY_URL,
+    extension.BLOCKS_APP_ENTRY_URL,
+    extension.BLOCKS_IDENTITY_URL,
+    extension.BLOCKS_ACTIVITIES_URL,
+    extension.BLOCKS_FIT_URL,
+    extension.STRAVA_ACTIVITIES_URL,
+    extension.STRAVA_TRAINING_URL,
+    extension.GARMIN_CONNECTAPI_UPLOAD_URL,
+    extension.GARMIN_SSO_SIGNIN_URL,
+    extension.GARMIN_OAUTH_CONSUMER_URL
   ]) {
     assert.ok(covered(url), `${url} is not covered by host_permissions`);
   }
